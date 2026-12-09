@@ -51,6 +51,15 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
     };
   }, [sessionId]);
 
+  useEffect(() => {
+    if (!sessionId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sessionId, onClose]);
+
   const handleLoadMoreChunks = useCallback(async () => {
     if (!sessionId || !detail || loadingMore) return;
     const total = detail.totalChunks ?? allChunks.length;

@@ -363,6 +363,13 @@ export const PacketTable: React.FC<PacketTableProps> = ({
         data-packet-id={p.id}
         className={rowClasses}
         onClick={() => onSelectPacket(p.id, rowIdx)}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement)?.closest('button')) return;
+          if (p.sessionId) {
+            onSelectPacket(p.id, rowIdx);
+            onOpenFollowStream(p.sessionId);
+          }
+        }}
         style={{
           boxShadow: p.sessionColor ? `inset 4px 0 0 ${p.sessionColor}` : undefined,
         }}
