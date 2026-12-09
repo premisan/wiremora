@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, defaultSaveFilename, formatBytes } from '../api';
+import { useI18n } from '../i18n';
 import type { ActiveTab, EngineStatus, InterfaceInfo } from '../types';
 
 interface TopBarProps {
@@ -49,6 +50,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   theme,
   onToggleTheme,
 }) => {
+  const { lang, toggleLang, t } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const saveMenuRef = useRef<HTMLDivElement>(null);
   const [showSaveMenu, setShowSaveMenu] = useState(false);
@@ -74,7 +76,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         setSelectedIface(preferred.name);
       }
     } catch (e) {
-      setLiveErr(e instanceof Error ? e.message : '인터페이스 조회 실패');
+      setLiveErr(e instanceof Error ? e.message : t('live.ifaceFetchError'));
     }
   };
 
@@ -91,6 +93,17 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
   }, [filePickerSignal]);
 
+  useEffect(() => {
+    if (!showSaveMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) {
+        setShowSaveMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    return () => window.removeEventListener('mousedown', onMouseDown);
+  }, [showSaveMenu]);
+
   const handleStartLive = async () => {
     if (!selectedIface) return;
     setBusy(true);
@@ -100,7 +113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       setShowLiveModal(false);
       onRefresh();
     } catch (e) {
-      setLiveErr(e instanceof Error ? e.message : '캡처 시작 실패');
+      setLiveErr(e instanceof Error ? e.message : t('live.startError'));
     } finally {
       setBusy(false);
     }
@@ -119,34 +132,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   const handleContextClear = async () => {
     if (isLive) {
       await api.clear(true);
-      onNotify('실시간 캡처를 유지한 채 누적 패킷 버퍼를 비웠습니다.');
+      onNotify(t('toast.bufferCleared'));
     } else if (isFileLoaded) {
       await api.clear(false);
-      onNotify('열려 있던 PCAP 파일을 닫았습니다.');
+      onNotify(t('toast.fileClosed'));
     } else {
       await api.clear(false);
-      onNotify('수집된 패킷 버퍼를 모두 비웠습니다.');
+      onNotify(t('toast.captureCleared'));
     }
     onRefresh();
   };
-
-  useEffect(() => {
-    if (!showSaveMenu) return;
-    const onMouseDown = (e: MouseEvent) => {
-      if (saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) {
-        setShowSaveMenu(false);
-      }
-    };
-    window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [showSaveMenu]);
 
   const handleSavePcap = async (format: 'pcapng' | 'pcap') => {
     setShowSaveMenu(false);
     const filename = defaultSaveFilename('wireremora', format);
 
-    // Note: Omit `types` in showSaveFilePicker because Chromium/macOS NSSavePanel
-    // duplicates custom extensions (e.g. .pcapng.pcapng) when `types` is specified.
     const savePicker = (
       window as Window & {
         showSaveFilePicker?: (opts: {
@@ -175,15 +175,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         const writable = await handle.createWritable();
         await writable.write(blob);
         await writable.close();
-        onNotify(`${chosenName} 저장 완료 (${actualFmt === 'pcapng' ? 'PCAPNG · 마커/메모 포함' : 'PCAP 클래식'})`);
+        onNotify(
+          t('toast.saved', {
+            name: chosenName,
+            format: actualFmt === 'pcapng' ? t('toast.savedPcapng') : t('toast.savedPcap'),
+          }),
+        );
       } catch (e) {
         if (e instanceof DOMException && e.name === 'AbortError') return;
-        onNotify(`저장 실패: ${e instanceof Error ? e.message : '알 수 없는 오류'}`);
+        onNotify(t('toast.saveFailed', { err: e instanceof Error ? e.message : t('toast.unknownError') }));
       }
       return;
     }
 
-    // Fallback for browsers without File System Access API (Safari / Firefox)
     const url = api.exportUrl(filterExpr, sessionFilter, filename, format);
     const a = document.createElement('a');
     a.href = url;
@@ -192,6 +196,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     a.click();
     a.remove();
   };
+
+  const resetTitle = isLive
+    ? t('topbar.clearBufferTitle')
+    : isFileLoaded
+      ? t('topbar.closeFileTitle')
+      : t('topbar.clearCaptureTitle');
 
   return (
     <>
@@ -210,7 +220,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </div>
             <div className="brand-sub" title={status?.sourceName || ''}>
-              {status ? `${status.sourceName} · ${formatBytes(status.totalBytes)}` : 'Connecting...'}
+              {status ? `${status.sourceName} · ${formatBytes(status.totalBytes)}` : t('topbar.connecting')}
             </div>
           </div>
         </div>
@@ -221,7 +231,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onTabChange('packets')}
           >
             <Layers size={14} />
-            패킷 분석
+            {t('nav.packets')}
             <span className="nav-count">{status?.packetCount ?? 0}</span>
           </button>
           <button
@@ -229,7 +239,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onTabChange('sessions')}
           >
             <GitBranch size={14} />
-            세션 · 흐름도
+            {t('nav.sessions')}
             <span className="nav-count">{status?.sessionCount ?? 0}</span>
           </button>
           <button
@@ -237,14 +247,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onTabChange('search')}
           >
             <Search size={14} />
-            메시지 검색
+            {t('nav.search')}
           </button>
           <button
             className={`nav-tab ${activeTab === 'analytics' ? 'active' : ''}`}
             onClick={() => onTabChange('analytics')}
           >
             <BarChart3 size={14} />
-            통계 · I/O
+            {t('nav.analytics')}
           </button>
         </nav>
 
@@ -253,8 +263,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               className="btn btn-icon btn-danger"
               onClick={handleStopLive}
-              title="실시간 캡처 중지"
-              aria-label="실시간 캡처 중지"
+              title={t('topbar.stopCapture')}
+              aria-label={t('topbar.stopCapture')}
             >
               <Square size={14} fill="currentColor" />
             </button>
@@ -262,8 +272,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               className="btn btn-icon btn-primary"
               onClick={openLiveModal}
-              title="실시간 캡처 시작"
-              aria-label="실시간 캡처 시작"
+              title={t('topbar.startCapture')}
+              aria-label={t('topbar.startCapture')}
             >
               <Radio size={15} />
             </button>
@@ -283,8 +293,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             className="btn btn-icon"
             onClick={() => fileRef.current?.click()}
-            title="PCAP / PCAPNG 파일 열기"
-            aria-label="PCAP 파일 열기"
+            title={t('topbar.openFile')}
+            aria-label={t('topbar.openFile')}
           >
             <FolderOpen size={15} />
           </button>
@@ -294,33 +304,24 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 className="btn btn-icon"
                 onClick={() => setShowSaveMenu((v) => !v)}
-                title="현재 필터링된 패킷 저장 (.pcapng / .pcap)"
-                aria-label="저장"
+                title={t('topbar.save')}
+                aria-label={t('topbar.save')}
               >
                 <Save size={15} />
               </button>
               {showSaveMenu && (
-                <div
-                  className="dropdown-panel"
-                  style={{ left: 'auto', right: 0, width: 245, padding: 6 }}
-                >
-                  <div className="dropdown-section-header">저장 포맷 선택</div>
-                  <div
-                    className="dropdown-item"
-                    onClick={() => handleSavePcap('pcapng')}
-                  >
+                <div className="dropdown-panel" style={{ left: 'auto', right: 0, width: 255, padding: 6 }}>
+                  <div className="dropdown-section-header">{t('topbar.saveFormatTitle')}</div>
+                  <div className="dropdown-item" onClick={() => handleSavePcap('pcapng')}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span className="dropdown-item-code">.pcapng (권장)</span>
-                      <span className="dropdown-item-desc">마커 · 메모 보존 (Wireshark 호환)</span>
+                      <span className="dropdown-item-code">{t('topbar.savePcapng')}</span>
+                      <span className="dropdown-item-desc">{t('topbar.savePcapngDesc')}</span>
                     </div>
                   </div>
-                  <div
-                    className="dropdown-item"
-                    onClick={() => handleSavePcap('pcap')}
-                  >
+                  <div className="dropdown-item" onClick={() => handleSavePcap('pcap')}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span className="dropdown-item-code">.pcap (클래식)</span>
-                      <span className="dropdown-item-desc">원본 패킷만 저장 (범용 호환)</span>
+                      <span className="dropdown-item-code">{t('topbar.savePcap')}</span>
+                      <span className="dropdown-item-desc">{t('topbar.savePcapDesc')}</span>
                     </div>
                   </div>
                 </div>
@@ -332,32 +333,30 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               className="btn btn-icon"
               onClick={handleContextClear}
-              title={
-                isLive
-                  ? '버퍼 비우기 — 실시간 캡처를 유지한 채 화면의 누적 패킷만 비웁니다'
-                  : isFileLoaded
-                    ? '파일 닫기 — 열려 있는 PCAP 파일을 닫고 작업 공간을 비웁니다 (원본 파일은 삭제되지 않습니다)'
-                    : '캡처 비우기 — 메모리에 수집된 패킷과 세션 기록을 모두 비웁니다'
-              }
-              aria-label={isLive ? '버퍼 비우기' : isFileLoaded ? '파일 닫기' : '캡처 비우기'}
+              title={resetTitle}
+              aria-label={resetTitle}
             >
-              {isLive ? (
-                <RotateCcw size={15} />
-              ) : isFileLoaded ? (
-                <FileX2 size={15} />
-              ) : (
-                <Trash2 size={15} />
-              )}
+              {isLive ? <RotateCcw size={15} /> : isFileLoaded ? <FileX2 size={15} /> : <Trash2 size={15} />}
             </button>
           )}
 
           <button
             className="btn btn-icon"
             onClick={onToggleTheme}
-            title={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
-            aria-label={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
+            title={theme === 'dark' ? t('topbar.switchToLight') : t('topbar.switchToDark')}
+            aria-label={theme === 'dark' ? t('topbar.switchToLight') : t('topbar.switchToDark')}
           >
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+
+          <button
+            className="btn btn-icon mono"
+            style={{ fontSize: 11, fontWeight: 700 }}
+            onClick={toggleLang}
+            title={t('topbar.switchLang')}
+            aria-label={t('topbar.switchLang')}
+          >
+            {lang.toUpperCase()}
           </button>
         </div>
       </header>
@@ -367,8 +366,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Radio size={16} color="#38bdf8" />
-                실시간 네트워크 패킷 캡처
+                <Radio size={16} color="var(--accent)" />
+                {t('live.modalTitle')}
               </div>
               <button className="btn btn-xs" onClick={() => setShowLiveModal(false)}>
                 <X size={14} />
@@ -376,7 +375,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>네트워크 인터페이스 선택</div>
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>{t('live.selectIface')}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 210, overflowY: 'auto' }}>
                   {ifaces.map((ifc) => (
                     <label
@@ -406,7 +405,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                         {ifc.loopback && <span className="badge badge-slate">LOOPBACK</span>}
                       </div>
                       <span className="mono" style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                        {(ifc.addresses || []).slice(0, 2).join(', ') || 'No IP'}
+                        {(ifc.addresses || []).slice(0, 2).join(', ') || t('live.noIp')}
                       </span>
                     </label>
                   ))}
@@ -414,9 +413,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
 
               <div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>
-                  BPF 캡처 필터 (선택사항)
-                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>{t('live.bpfLabel')}</div>
                 <input
                   className="filter-input"
                   style={{
@@ -428,7 +425,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   }}
                   value={bpf}
                   onChange={(e) => setBpf(e.target.value)}
-                  placeholder="예: tcp port 80 or 443, host 192.168.1.1, udp port 53"
+                  placeholder={t('live.bpfPlaceholder')}
                 />
                 <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
                   {['tcp port 80 or tcp port 443', 'udp port 53', 'icmp', 'not port 22'].map((preset) => (
@@ -445,30 +442,30 @@ export const TopBar: React.FC<TopBarProps> = ({
                   checked={resetBeforeLive}
                   onChange={(e) => setResetBeforeLive(e.target.checked)}
                 />
-                캡처 시작 시 기존 패킷 목록 초기화
+                {t('live.resetBeforeStart')}
               </label>
 
               {status?.live.lastError && !liveErr && (
                 <div style={{ fontSize: 12, color: 'var(--rose)', background: 'rgba(244,63,94,0.1)', padding: 10, borderRadius: 6 }}>
-                  최근 캡처 오류: {status.live.lastError}
+                  {t('live.lastError', { err: status.live.lastError })}
                 </div>
               )}
               {liveErr && (
                 <div style={{ fontSize: 12, color: 'var(--rose)', background: 'rgba(244,63,94,0.1)', padding: 10, borderRadius: 6 }}>
                   {liveErr}
                   <div style={{ color: 'var(--text-2)', marginTop: 4 }}>
-                    macOS에서는 Wireshark ChmodBPF 권한이 없거나 root 권한이 필요한 경우 <code>sudo wireremora -i {selectedIface || 'en0'}</code>로 실행할 수 있습니다.
+                    {t('live.permissionHint', { iface: selectedIface || 'en0' })}
                   </div>
                 </div>
               )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
                 <button className="btn" onClick={() => setShowLiveModal(false)}>
-                  취소
+                  {t('live.cancel')}
                 </button>
                 <button className="btn btn-primary" disabled={!selectedIface || busy} onClick={handleStartLive}>
                   <Play size={13} fill="currentColor" />
-                  캡처 시작
+                  {t('live.start')}
                 </button>
               </div>
             </div>

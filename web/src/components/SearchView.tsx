@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Bookmark, Clock, Search, Trash2, X } from 'lucide-react';
 import { api, protocolColor } from '../api';
+import { useI18n } from '../i18n';
 import type { SearchHistoryItem, SearchMode, SearchSpan, SearchState } from '../types';
 
 interface SearchViewProps {
@@ -39,6 +40,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onChangeState,
   onJumpToHit,
 }) => {
+  const { t } = useI18n();
   const [history, setHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
   const [showHistory, setShowHistory] = useState(false);
   const [activeHistIdx, setActiveHistIdx] = useState(-1);
@@ -118,7 +120,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         ...prev,
         hits: [],
         loading: false,
-        error: e instanceof Error ? e.message : '검색 실패',
+        error: e instanceof Error ? e.message : t('search.error'),
       }));
     }
   };
@@ -216,10 +218,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
               }}
               placeholder={
                 state.mode === 'hex'
-                  ? 'Hex 바이트 검색 (예: 48 54 54 50 2f 31 2e 31)'
+                  ? t('search.placeholderHex')
                   : state.mode === 'regex'
-                    ? '정규식 검색 (예: error|timeout|ORD-\\d{4})'
-                    : '패킷 메시지/페이로드 검색 (히스토리 ↑)'
+                    ? t('search.placeholderRegex')
+                    : t('search.placeholderText')
               }
             />
             {state.query && (
@@ -235,7 +237,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   }))
                 }
                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)' }}
-                title="검색어 및 결과 지우기"
+                title={t('search.clear')}
               >
                 <X size={14} />
               </button>
@@ -252,7 +254,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 setActiveHistIdx(-1);
                 setShowHistory((v) => !v);
               }}
-              title={`검색 히스토리 (${history.length})`}
+              title={t('search.historyTitle', { count: history.length })}
             >
               <Clock size={12} />
               {history.length > 0 && <span className="mono">{history.length}</span>}
@@ -262,7 +264,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showHistory && (
             <div className="dropdown-panel">
               <div className="dropdown-section-header">
-                <span>최근 검색 히스토리</span>
+                <span>{t('search.recentHistory')}</span>
                 {history.length > 0 && (
                   <button
                     type="button"
@@ -270,13 +272,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     style={{ border: 'none', background: 'transparent', color: 'var(--rose)' }}
                     onClick={clearHistory}
                   >
-                    <Trash2 size={11} /> 전체 삭제
+                    <Trash2 size={11} /> {t('filter.clearAll')}
                   </button>
                 )}
               </div>
               {history.length === 0 ? (
                 <div style={{ padding: '10px 8px', fontSize: 12, color: 'var(--text-3)' }}>
-                  저장된 검색 기록이 없습니다.
+                  {t('search.noHistory')}
                 </div>
               ) : (
                 history.map((item, idx) => (
@@ -307,7 +309,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                         e.stopPropagation();
                         removeHistory(item);
                       }}
-                      title="기록 삭제"
+                      title={t('search.deleteHistory')}
                     >
                       <X size={12} />
                     </button>
@@ -326,7 +328,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               className={`chip ${state.mode === m ? 'active' : ''}`}
               onClick={() => onChangeState((prev) => ({ ...prev, mode: m }))}
             >
-              {m === 'text' ? '텍스트' : m === 'regex' ? '정규식 (Regex)' : 'Hex 바이트'}
+              {m === 'text' ? t('search.modeText') : m === 'regex' ? t('search.modeRegex') : t('search.modeHex')}
             </button>
           ))}
         </div>
@@ -337,7 +339,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             checked={state.caseSensitive}
             onChange={(e) => onChangeState((prev) => ({ ...prev, caseSensitive: e.target.checked }))}
           />
-          대소문자 구분
+          {t('search.caseSensitive')}
         </label>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-2)' }}>
@@ -348,17 +350,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
               onChangeState((prev) => ({ ...prev, scope: e.target.checked ? 'payload' : 'all' }))
             }
           />
-          Payload만 검색
+          {t('search.payloadOnly')}
         </label>
 
         <button type="submit" className="btn btn-primary" disabled={state.loading}>
-          {state.loading ? '검색 중...' : '전체 패킷 검색'}
+          {state.loading ? t('search.searching') : t('search.submit')}
         </button>
 
         <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {history.length > 0 ? (
             <>
-              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>최근 검색:</span>
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{t('search.recentChips')}</span>
               {history.slice(0, 6).map((item) => (
                 <button
                   key={`${item.mode}:${item.query}`}
@@ -381,7 +383,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </>
           ) : (
             <>
-              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>추천 검색어:</span>
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{t('search.suggestedChips')}</span>
               {[
                 { label: 'HTTP/1.1', m: 'text' as const },
                 { label: 'Authorization', m: 'text' as const },
@@ -411,26 +413,22 @@ export const SearchView: React.FC<SearchViewProps> = ({
       <div className="search-results">
         {state.searchedQuery && (
           <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>
-            <b style={{ color: 'var(--text-0)' }}>"{state.searchedQuery}"</b> 검색 결과:{' '}
-            <b style={{ color: 'var(--accent)' }}>{state.hits.length}개 패킷</b> 일치 (클릭 시 해당 패킷과 일치 바이트로 이동)
+            {t('search.resultSummary', { query: state.searchedQuery, count: state.hits.length })}
           </div>
         )}
 
         {!state.searchedQuery && (
           <div className="empty-state">
-            <Search size={28} color="#64748b" />
+            <Search size={28} color="var(--text-3)" />
             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-0)' }}>
-              패킷 내부 메시지 · 페이로드 전문 검색
+              {t('search.emptyTitle')}
             </div>
-            <div style={{ fontSize: 12.5, maxWidth: 480 }}>
-              HTTP JSON 본문, 헤더, WebSocket 텍스트, DNS 도메인, Syslog 메시지, Raw Hex 바이트까지
-              모든 패킷을 즉시 검색하고 정확한 바이트 오프셋으로 점프할 수 있습니다.
-            </div>
+            <div style={{ fontSize: 12.5, maxWidth: 480 }}>{t('search.emptyDesc')}</div>
           </div>
         )}
 
         {state.searchedQuery && state.hits.length === 0 && !state.loading && (
-          <div className="empty-state">일치하는 패킷이 없습니다.</div>
+          <div className="empty-state">{t('search.noHits')}</div>
         )}
 
         {state.hits.map((h) => {
@@ -454,7 +452,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     Packet #{h.packetId}
                   </span>
                   {h.marked && (
-                    <span className="badge badge-amber" title={h.markNote || '마커된 패킷'}>
+                    <span className="badge badge-amber" title={h.markNote || t('tree.markedBtn')}>
                       <Bookmark size={10} fill="currentColor" />
                       {h.markNote || 'MARK'}
                     </span>
@@ -476,11 +474,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)' }}>
                     {h.srcIp} → {h.dstIp}
                   </span>
-                  <span className="badge badge-amber">{h.matchCount}건 일치</span>
+                  <span className="badge badge-amber">{t('search.matchCount', { count: h.matchCount })}</span>
                   <span className="badge badge-slate">{h.location}</span>
                 </div>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: 'var(--accent)' }}>
-                  패킷 열기 <ArrowUpRight size={13} />
+                  {t('search.openPacket')} <ArrowUpRight size={13} />
                 </span>
               </div>
 

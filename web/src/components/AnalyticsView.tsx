@@ -1,6 +1,7 @@
 import React from 'react';
 import { Activity, AlertTriangle, BarChart3, Network } from 'lucide-react';
 import { formatBytes, protocolColor, stateBadgeClass } from '../api';
+import { useI18n } from '../i18n';
 import type { AnalyticsData } from '../types';
 
 interface AnalyticsViewProps {
@@ -9,12 +10,14 @@ interface AnalyticsViewProps {
 }
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApplyFilter }) => {
+  const { t } = useI18n();
+
   if (!analytics || analytics.totalPackets === 0) {
     return (
       <div className="empty-state">
-        <BarChart3 size={28} color="#64748b" />
-        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-0)' }}>통계 데이터가 없습니다</div>
-        <div style={{ fontSize: 12.5 }}>패킷을 캡처하거나 PCAP 파일을 열면 실시간 I/O 그래프와 프로토콜 분포가 표시됩니다.</div>
+        <BarChart3 size={28} color="var(--text-3)" />
+        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-0)' }}>{t('analytics.emptyTitle')}</div>
+        <div style={{ fontSize: 12.5 }}>{t('analytics.emptyDesc')}</div>
       </div>
     );
   }
@@ -25,29 +28,28 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
 
   return (
     <div className="analytics-workspace">
-      {/* KPI Cards */}
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">총 패킷 수</div>
+          <div className="kpi-label">{t('analytics.totalPackets')}</div>
           <div className="kpi-value">{analytics.totalPackets.toLocaleString()}</div>
           <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 4 }}>
-            캡처 시간 {analytics.durationSec.toFixed(2)}초
+            {t('analytics.captureDuration', { sec: analytics.durationSec.toFixed(2) })}
           </div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">총 트래픽 볼륨</div>
+          <div className="kpi-label">{t('analytics.totalVolume')}</div>
           <div className="kpi-value">{formatBytes(analytics.totalBytes)}</div>
           <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 4 }}>
-            평균 {Math.round(analytics.totalBytes / Math.max(1, analytics.totalPackets))} B / pkt
+            {t('analytics.avgSize', { bytes: Math.round(analytics.totalBytes / Math.max(1, analytics.totalPackets)) })}
           </div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">추적된 세션 / 커넥션</div>
+          <div className="kpi-label">{t('analytics.trackedSessions')}</div>
           <div className="kpi-value" style={{ color: 'var(--accent)' }}>
             {analytics.totalSessions.toLocaleString()}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 4 }}>
-            TCP / UDP / ICMP / ARP 통합 추적
+            {t('analytics.trackedSessionsSub')}
           </div>
         </div>
         <div
@@ -55,21 +57,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
           style={{ cursor: totalAnomalies > 0 ? 'pointer' : 'default' }}
           onClick={() => totalAnomalies > 0 && onApplyFilter('anomaly')}
         >
-          <div className="kpi-label">탐지된 이상 이벤트</div>
+          <div className="kpi-label">{t('analytics.anomalies')}</div>
           <div className="kpi-value" style={{ color: totalAnomalies > 0 ? 'var(--rose)' : 'var(--emerald)' }}>
             {totalAnomalies}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 4 }}>
-            {totalAnomalies > 0 ? '클릭하여 이상 패킷 필터링' : '정상 트래픽'}
+            {totalAnomalies > 0 ? t('analytics.clickFilterAnomalies') : t('analytics.healthyTraffic')}
           </div>
         </div>
       </div>
 
-      {/* I/O Timeline Chart */}
       <div className="panel-card">
         <div className="panel-card-title">
           <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Activity size={14} color="#38bdf8" /> 시간별 패킷 I/O 분포 (이상 패킷 스파이크 표시)
+            <Activity size={14} color="var(--accent)" /> {t('analytics.ioTitle')}
           </span>
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>
             0.00s — {analytics.durationSec.toFixed(2)}s
@@ -94,7 +95,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
                     fill="var(--accent)"
                     opacity={0.78}
                   >
-                    <title>{`${b.relSec.toFixed(2)}s: ${b.packets} pkts (${formatBytes(b.bytes)}), 이상 ${b.anomalies}`}</title>
+                    <title>{`${b.relSec.toFixed(2)}s: ${b.packets} pkts (${formatBytes(b.bytes)}), anomalies ${b.anomalies}`}</title>
                   </rect>
                   {b.anomalies > 0 && (
                     <rect
@@ -114,11 +115,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
         </div>
       </div>
 
-      {/* Bottom Grid: Protocols + Talkers & States/Anomalies */}
       <div className="chart-grid">
         <div className="panel-card">
           <div className="panel-card-title">
-            <span>프로토콜 분포 (클릭하여 필터링)</span>
+            <span>{t('analytics.protoTitle')}</span>
             <span style={{ fontSize: 11, color: 'var(--text-3)' }}>Packets / Volume</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -152,13 +152,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
           <div className="panel-card">
             <div className="panel-card-title">
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Network size={14} color="#34d399" /> Top Talkers (IP 클릭 시 필터링)
+                <Network size={14} color="var(--emerald)" /> {t('analytics.topTalkersTitle')}
               </span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {(analytics.topTalkers || []).slice(0, 6).map((t) => (
+              {(analytics.topTalkers || []).slice(0, 6).map((tk) => (
                 <div
-                  key={t.ip}
+                  key={tk.ip}
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -168,13 +168,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
                     background: 'var(--bg-0)',
                     cursor: 'pointer',
                   }}
-                  onClick={() => onApplyFilter(`ip == ${t.ip}`)}
+                  onClick={() => onApplyFilter(`ip == ${tk.ip}`)}
                 >
                   <span className="mono" style={{ fontWeight: 600 }}>
-                    {t.ip}
+                    {tk.ip}
                   </span>
                   <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)' }}>
-                    {t.packets} pkts · {formatBytes(t.bytes)}
+                    {tk.packets} pkts · {formatBytes(tk.bytes)}
                   </span>
                 </div>
               ))}
@@ -183,7 +183,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
 
           <div className="panel-card">
             <div className="panel-card-title">
-              <span>세션 상태 & 이상 패킷 요약</span>
+              <span>{t('analytics.statesAnomaliesTitle')}</span>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {(analytics.sessionStates || []).map((st) => (

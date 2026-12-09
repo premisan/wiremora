@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, MessageSquareText, Search, X } from 'lucide-react';
 import { api, formatBytes, stateBadgeClass } from '../api';
+import { useI18n } from '../i18n';
 import type { SessionDetail } from '../types';
 
 interface FollowStreamModalProps {
@@ -14,6 +15,7 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
   onClose,
   onJumpToPacket,
 }) => {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [viewMode, setViewMode] = useState<'text' | 'hex'>('text');
   const [dirFilter, setDirFilter] = useState<'all' | 'c2s' | 's2c'>('all');
@@ -75,7 +77,7 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <MessageSquareText size={16} color={detail?.color || '#38bdf8'} />
             <span style={{ fontWeight: 700 }}>
-              Follow Stream — Session #S{sessionId}
+              {t('stream.title', { id: sessionId })}
             </span>
             {detail && (
               <>
@@ -108,7 +110,7 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
               className="filter-input"
               value={findQuery}
               onChange={(e) => setFindQuery(e.target.value)}
-              placeholder="스트림 내부 텍스트 검색..."
+              placeholder={t('stream.searchPlaceholder')}
             />
           </div>
 
@@ -119,7 +121,7 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
                 className={`chip ${dirFilter === d ? 'active' : ''}`}
                 onClick={() => setDirFilter(d)}
               >
-                {d === 'all' ? '전체 방향' : d === 'c2s' ? 'Client → Server' : 'Server → Client'}
+                {d === 'all' ? t('stream.dirAll') : d === 'c2s' ? 'Client → Server' : 'Server → Client'}
               </button>
             ))}
           </div>
@@ -132,14 +134,14 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
               Hex
             </button>
             <button className="btn btn-xs" onClick={copyAll}>
-              <Copy size={12} /> {copied ? '복사됨' : '전체 복사'}
+              <Copy size={12} /> {copied ? t('hex.copied') : t('stream.copyAll')}
             </button>
           </div>
         </div>
 
         <div className="modal-body" style={{ background: 'var(--bg-0)' }}>
           {chunks.length === 0 ? (
-            <div className="empty-state">표시할 스트림 페이로드가 없습니다.</div>
+            <div className="empty-state">{t('stream.empty')}</div>
           ) : (
             chunks.map((c, idx) => (
               <div key={`${c.packetId}-${idx}`} className={`stream-bubble ${c.direction}`}>

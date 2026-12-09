@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, ArrowRight, Bookmark, FolderOpen, GitBranch, Link2, MessageSquareText, Radio } from 'lucide-react';
 import { phaseBadgeClass, protocolColor, relationBadgeInfo } from '../api';
+import { useI18n } from '../i18n';
 import type { PacketSummary } from '../types';
 
 interface PacketTableProps {
@@ -38,6 +39,7 @@ export const PacketTable: React.FC<PacketTableProps> = ({
   onOpenLiveCapture,
   onOpenFilePicker,
 }) => {
+  const { lang, t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const lastScrolledIdRef = useRef<number | null>(selectedId);
   const hasRestoredScrollRef = useRef<boolean>(false);
@@ -108,24 +110,21 @@ export const PacketTable: React.FC<PacketTableProps> = ({
   if (packets.length === 0) {
     return (
       <div className="empty-state">
-        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-0)' }}>표시할 패킷이 없습니다</div>
-        <div style={{ fontSize: 12.5, maxWidth: 460 }}>
-          <b>실시간 캡처</b>를 시작하거나 <b>PCAP / PCAPNG</b> 파일을 열어 분석을 시작하세요.
-          브라우저 창에 캡처 파일을 드래그 앤 드롭해도 바로 열립니다.
-        </div>
+        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-0)' }}>{t('table.emptyTitle')}</div>
+        <div style={{ fontSize: 12.5, maxWidth: 460 }}>{t('table.emptyDesc')}</div>
         <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
           <button className="btn btn-primary" onClick={onOpenLiveCapture}>
-            <Radio size={14} /> 실시간 캡처 시작
+            <Radio size={14} /> {t('table.startLiveBtn')}
           </button>
           <button className="btn" onClick={onOpenFilePicker}>
-            <FolderOpen size={14} /> PCAP 파일 열기
+            <FolderOpen size={14} /> {t('table.openFileBtn')}
           </button>
         </div>
       </div>
     );
   }
 
-  const relInfo = relationBadgeInfo(selectedRelationType, selectedId);
+  const relInfo = relationBadgeInfo(selectedRelationType, selectedId, lang);
 
   return (
     <div
@@ -143,7 +142,7 @@ export const PacketTable: React.FC<PacketTableProps> = ({
       <table className="pkt-table">
         <thead>
           <tr>
-            <th style={{ width: 34, textAlign: 'center' }} title="패킷 마커 (단축키 M)">★</th>
+            <th style={{ width: 34, textAlign: 'center' }} title={t('table.colMarkTitle')}>★</th>
             <th style={{ width: 58 }}>No.</th>
             <th style={{ width: 106 }}>Time (s)</th>
             <th style={{ width: 74 }}>Session</th>
@@ -190,7 +189,13 @@ export const PacketTable: React.FC<PacketTableProps> = ({
                       e.stopPropagation();
                       onToggleMark(p.id);
                     }}
-                    title={p.marked ? (p.markNote ? `마커 해제 (${p.markNote})` : '마커 해제 (M)') : '패킷 마커 표시 (M)'}
+                    title={
+                      p.marked
+                        ? p.markNote
+                          ? t('table.markRemoveWithNote', { note: p.markNote })
+                          : t('table.markRemove')
+                        : t('table.markAdd')
+                    }
                   >
                     <Bookmark size={12} fill={p.marked ? 'currentColor' : 'none'} />
                   </button>
@@ -214,7 +219,7 @@ export const PacketTable: React.FC<PacketTableProps> = ({
                         e.stopPropagation();
                         onFilterSession(p.sessionId!);
                       }}
-                      title={`Session #S${p.sessionId} 패킷만 필터링`}
+                      title={t('table.filterSessionTitle', { id: p.sessionId! })}
                     >
                       #S{p.sessionId}
                     </button>
@@ -251,7 +256,7 @@ export const PacketTable: React.FC<PacketTableProps> = ({
                 <td title={p.info}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
                     {p.marked && p.markNote && (
-                      <span className="badge badge-amber" title={`마커 메모: ${p.markNote}`}>
+                      <span className="badge badge-amber" title={t('table.markNoteTitle', { note: p.markNote })}>
                         <Bookmark size={9} fill="currentColor" />
                         {p.markNote}
                       </span>
@@ -280,7 +285,7 @@ export const PacketTable: React.FC<PacketTableProps> = ({
                           e.stopPropagation();
                           onOpenSessionFlow(p.sessionId!);
                         }}
-                        title="세션 시퀀스 흐름도 보기"
+                        title={t('table.openFlowTitle')}
                       >
                         <GitBranch size={11} />
                       </button>
@@ -290,7 +295,7 @@ export const PacketTable: React.FC<PacketTableProps> = ({
                           e.stopPropagation();
                           onOpenFollowStream(p.sessionId!);
                         }}
-                        title="Follow Stream (대화 내용 보기)"
+                        title={t('table.followStreamTitle')}
                       >
                         <MessageSquareText size={11} />
                       </button>

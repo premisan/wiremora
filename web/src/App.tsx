@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronUp, Layers, UploadCloud } from 'lucide-react';
 import { api, protocolColor } from './api';
+import { useI18n } from './i18n';
 import { AnalyticsView } from './components/AnalyticsView';
 import { FilterBar, type FilterDynamicHints } from './components/FilterBar';
 import { FollowStreamModal } from './components/FollowStreamModal';
@@ -83,6 +84,7 @@ function loadViewState(): PersistedViewState {
 }
 
 export const App: React.FC = () => {
+  const { t } = useI18n();
   const initialView = useMemo(() => loadViewState(), []);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(
@@ -256,7 +258,7 @@ export const App: React.FC = () => {
       setFilterError('');
     } catch (e) {
       if (seq !== packetReqSeqRef.current) return;
-      setFilterError(e instanceof Error ? e.message : '필터 오류');
+      setFilterError(e instanceof Error ? e.message : t('toast.unknownError'));
     }
   }, [filterExpr, sessionFilter, protocolFilter, anomalyOnly, markedOnly]);
 
@@ -485,10 +487,10 @@ export const App: React.FC = () => {
           refreshPackets();
         }
       } catch (e) {
-        showToast(e instanceof Error ? e.message : '마커 업데이트 실패');
+        showToast(e instanceof Error ? e.message : t('toast.markFailed'));
       }
     },
-    [markedOnly, refreshPackets, showToast],
+    [markedOnly, refreshPackets, showToast, t],
   );
 
   // Keyboard navigation (ArrowUp/ArrowDown) and marker shortcut (M) in Packets tab
@@ -527,7 +529,7 @@ export const App: React.FC = () => {
   const handleUploadFile = async (file: File) => {
     try {
       const res = await api.uploadFile(file);
-      showToast(`${res.name} 로드 완료 (${res.loaded.toLocaleString()}개 패킷)`);
+      showToast(t('toast.fileLoaded', { name: res.name, count: res.loaded.toLocaleString() }));
       setActiveTab('packets');
       setSessionFilter(null);
       setFilterExpr('');
@@ -540,7 +542,7 @@ export const App: React.FC = () => {
         setPendingScrollId(1);
       }
     } catch (e) {
-      showToast(`파일 오류: ${e instanceof Error ? e.message : 'PCAP 파싱 실패'}`);
+      showToast(t('toast.fileError', { err: e instanceof Error ? e.message : t('toast.unknownError') }));
     }
   };
 
@@ -553,7 +555,7 @@ export const App: React.FC = () => {
       setAnomalyOnly(false);
       setMarkedOnly(false);
       setSessionFilter(null);
-      showToast(`Packet #${packetId}로 이동하기 위해 기존 필터를 해제했습니다.`);
+      showToast(t('toast.filterClearedForJump', { id: packetId }));
     }
     setActiveTab('packets');
     setSelectedPacketId(packetId);
@@ -685,12 +687,12 @@ export const App: React.FC = () => {
               <div
                 className="inspector-minimized-bar"
                 onClick={() => setInspectorMinimized(false)}
-                title="클릭하여 프로토콜 트리 및 메시지 본문 창 펼치기"
+                title={t('inspector.expandTitle')}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <Layers size={13} color="#38bdf8" />
+                  <Layers size={13} color="var(--accent)" />
                   <span style={{ fontWeight: 600, fontSize: 12, color: 'var(--text-1)' }}>
-                    상세 인스펙터 (최소화됨)
+                    {t('inspector.minimizedLabel')}
                   </span>
                   {packetDetail && (
                     <>
@@ -728,7 +730,7 @@ export const App: React.FC = () => {
                     setInspectorMinimized(false);
                   }}
                 >
-                  <ChevronUp size={13} /> 펼치기
+                  <ChevronUp size={13} /> {t('inspector.expand')}
                 </button>
               </div>
             ) : (
@@ -737,7 +739,7 @@ export const App: React.FC = () => {
                   className={`v-resizer ${resizingAxis === 'v' ? 'dragging' : ''}`}
                   onPointerDown={startVerticalResize}
                   onDoubleClick={() => setInspectorMinimized(true)}
-                  title="드래그하여 하단 창 높이 조절 (더블클릭으로 최소화)"
+                  title={t('inspector.vResizeTitle')}
                 >
                   <div className="v-resizer-grip" />
                 </div>
@@ -767,7 +769,7 @@ export const App: React.FC = () => {
                   <div
                     className={`h-resizer ${resizingAxis === 'h' ? 'dragging' : ''}`}
                     onPointerDown={startHorizontalResize}
-                    title="드래그하여 프로토콜 트리 / 메시지 본문 너비 조절"
+                    title={t('inspector.hResizeTitle')}
                   >
                     <div className="h-resizer-grip" />
                   </div>
@@ -821,7 +823,7 @@ export const App: React.FC = () => {
       {dragging && (
         <div className="drop-overlay">
           <UploadCloud size={44} />
-          <div>여기에 .pcap / .pcapng 파일을 드롭하여 분석</div>
+          <div>{t('drop.message')}</div>
         </div>
       )}
 

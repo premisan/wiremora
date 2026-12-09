@@ -1,82 +1,88 @@
 # WireRemora
 
-웹 브라우저(`localhost:<port>`)에서 실시간 패킷 캡처와 `.pcap` / `.pcapng` 분석을 수행하는 단일 바이너리 CLI 도구입니다.
+**English** | [한국어](README.ko.md)
 
-## 주요 기능
+A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` analysis in your web browser (`localhost:<port>`).
 
-- **실시간 캡처 & 파일 분석**: 네트워크 인터페이스 실시간 캡처, `.pcap`/`.pcapng` 열기(CLI·드래그 앤 드롭), `stdin` 파이프 스트리밍
-- **하이브리드 분석 엔진**: 순수 Go 고속 파서(Ethernet, ARP, IPv4/IPv6, ICMP, TCP, UDP, DNS, HTTP, TLS, WebSocket, SSH, Syslog) + `tshark` 심층 디섹션 연동
-- **세션 · 흐름도 시각화**: 세션별 컬러 구분, TCP 상태 추적 및 이상 탐지(재전송·RST·오류), Client ↔ Server 시퀀스 흐름도, Follow Stream
-- **편의 분석 도구**: 디스플레이 필터 자동 완성·히스토리, 패킷 마커(단축키 `M`) 및 메모, 페이로드 전문 검색(텍스트·정규식·Hex) 및 검색 히스토리, 트래픽 통계
+## Features
 
-## 사전 요구사항
+- **Live Capture & File Analysis**: Capture directly from network interfaces, open `.pcap` / `.pcapng` files (CLI arg, file picker, or drag & drop), or stream live PCAP via `stdin`
+- **Hybrid Dissection Engine**: Built-in pure-Go fast parser (Ethernet, ARP, IPv4/IPv6, ICMP, TCP, UDP, DNS, HTTP, TLS, WebSocket, SSH, Syslog) + on-demand `tshark` deep dissection
+- **Session & Flow Visualization**: Color-coded sessions, TCP lifecycle & anomaly detection (retransmissions, RST, HTTP/DNS errors), Client ↔ Server sequence timeline, Follow Stream, and pop-out session tabs
+- **Analysis Workflow Tools**: Display filter autocomplete & history, packet markers (`M`) & notes (saved in `.pcapng` comments compatible with Wireshark), full-text/regex/hex payload search with history, traffic analytics, and Light/Dark themes (English & Korean UI)
 
-### 빌드 시 필수
+## Prerequisites
+
+### Build Requirements
 - **Go** 1.26+
-- **Node.js** 18+ (`npm` 포함)
+- **Node.js** 18+ (with `npm`)
 - **make**
 
-### 실행 시 선택 (권장)
-- **실시간 캡처**: `dumpcap`, `tshark`, `tcpdump` 중 하나 (macOS는 `tcpdump` 기본 내장)
-- **심층 프로토콜 디섹션**: `tshark` (`brew install wireshark` 등)
+### Optional Runtime Tools (Recommended)
+- **Live Capture**: One of `dumpcap`, `tshark`, or `tcpdump` (macOS includes `tcpdump` by default)
+- **Deep Protocol Dissection**: `tshark` (e.g., `brew install wireshark`)
 
-## 설치
+## Installation
 
-### 1. 소스에서 전역 설치 (권장)
+### 1. Build & Install from Source (Recommended)
 
 ```bash
 make install
 ```
 
-- 기본 설치 경로는 `~/.local/bin/wireremora`입니다 (`~/.local/bin`이 `$PATH`에 포함되어 있어야 합니다).
-- 다른 경로에 설치하려면 `INSTALL_DIR`을 지정하세요:
+- Installs to `~/.local/bin/wireremora` by default (ensure `~/.local/bin` is in your `$PATH`).
+- Override the installation directory with `INSTALL_DIR`:
 
 ```bash
 make install INSTALL_DIR=/opt/homebrew/bin
-# 또는
+# or
 sudo make install INSTALL_DIR=/usr/local/bin
 ```
 
-### 2. 클론 없이 원격 설치 (`go install`)
+### 2. Remote Install without Cloning (`go install`)
 
 ```bash
 go install github.com/premisan/wireremora/cmd/wireremora@latest
 ```
 
-- `$(go env GOPATH)/bin`이 `$PATH`에 포함되어 있어야 합니다.
-- 원격 `go install`로 웹 UI까지 함께 동작하려면 저장소(또는 릴리스 태그)에 프론트엔드 빌드 결과물(`internal/webui/dist`)이 포함되어 있어야 합니다.
+- Ensure `$(go env GOPATH)/bin` is in your `$PATH`.
+- Note: For remote `go install` to bundle the web UI, the built frontend assets (`internal/webui/dist`) must be included in the target commit or release tag.
 
-## 사용법
+## Usage
 
 ```bash
-# 웹 UI 실행 (http://127.0.0.1:8088 자동 오픈)
+# Start web UI (opens http://127.0.0.1:8088 automatically)
 wireremora
 
-# 저장된 PCAP / PCAPNG 파일 분석
+# Open and analyze a saved PCAP / PCAPNG file
 wireremora capture.pcapng
 
-# 특정 포트에서 실시간 인터페이스 캡처
+# Live capture on a specific interface and port
 wireremora -i en0 -p 9090
 
-# BPF 필터와 함께 실시간 캡처 (권한 필요 시 sudo 사용)
+# Live capture with a BPF filter (use sudo if interface permissions are required)
 sudo wireremora -i en0 -f "tcp port 443 or udp port 53"
 
-# tcpdump 파이프로 실시간 스트리밍
+# Stream live packets from tcpdump via stdin
 tcpdump -i en0 -U -w - | wireremora -
 ```
 
-## 삭제
+## Uninstall
 
-### `make install`로 설치한 경우
+### Installed via `make install`
 
 ```bash
 make uninstall
-# 별도 경로에 설치했다면:
+# If installed to a custom directory:
 # make uninstall INSTALL_DIR=/opt/homebrew/bin
 ```
 
-### 경로와 무관하게 직접 삭제
+### Direct Removal
 
 ```bash
 rm -f "$(which wireremora)"
 ```
+
+## License
+
+[MIT](LICENSE)

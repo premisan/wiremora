@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { protocolColor } from '../api';
+import { type I18nKey, useI18n } from '../i18n';
 
 export interface FilterDynamicHints {
   ips: string[];
@@ -49,41 +50,41 @@ const HISTORY_KEY = 'wireremora.filterHistory.v1';
 const MAX_HISTORY = 30;
 const QUICK_PROTOS = ['HTTP', 'TLS', 'WS', 'DNS', 'TCP', 'UDP', 'ICMP', 'ARP', 'SYSLOG'];
 
-const STATIC_SUGGESTIONS: { insert: string; label: string; desc: string }[] = [
-  { insert: 'http', label: 'http', desc: 'HTTP 프로토콜 패킷' },
-  { insert: 'tls', label: 'tls', desc: 'TLS/HTTPS 프로토콜 패킷' },
-  { insert: 'dns', label: 'dns', desc: 'DNS 질의 및 응답' },
-  { insert: 'ws', label: 'ws', desc: 'WebSocket 프레임' },
-  { insert: 'tcp', label: 'tcp', desc: 'TCP 세그먼트' },
-  { insert: 'udp', label: 'udp', desc: 'UDP 데이터그램' },
-  { insert: 'icmp', label: 'icmp', desc: 'ICMP / Ping 패킷' },
-  { insert: 'arp', label: 'arp', desc: 'ARP 요청 / 응답' },
-  { insert: 'marked', label: 'marked', desc: '마커(북마크)가 표시된 패킷' },
-  { insert: 'anomaly', label: 'anomaly', desc: '이상 패킷 (재전송, RST, HTTP/DNS 오류)' },
-  { insert: 'retrans', label: 'retrans', desc: 'TCP 재전송 패킷' },
-  { insert: 'ip == ', label: 'ip == <addr>', desc: '출발지 또는 목적지 IP 일치' },
-  { insert: 'ip.src == ', label: 'ip.src == <addr>', desc: '출발지 IP 일치' },
-  { insert: 'ip.dst == ', label: 'ip.dst == <addr>', desc: '목적지 IP 일치' },
-  { insert: 'port == ', label: 'port == <num>', desc: '출발지 또는 목적지 포트 일치' },
-  { insert: 'tcp.port == ', label: 'tcp.port == <num>', desc: 'TCP 포트 일치' },
-  { insert: 'udp.port == ', label: 'udp.port == <num>', desc: 'UDP 포트 일치' },
-  { insert: 'session == ', label: 'session == <id>', desc: '특정 세션 번호(#S) 패킷' },
-  { insert: 'state == ', label: 'state == <state>', desc: '세션 상태 (ESTABLISHED, CLOSED, RESET...)' },
-  { insert: 'phase == ', label: 'phase == <phase>', desc: '패킷 단계 (HANDSHAKE, REQ, RES, RESET...)' },
-  { insert: 'http.status >= ', label: 'http.status >= <code>', desc: 'HTTP 응답 상태 코드 비교 (예: 400, 500)' },
-  { insert: 'http.method == ', label: 'http.method == <GET|POST>', desc: 'HTTP 요청 메서드 일치' },
-  { insert: 'http.uri contains ', label: 'http.uri contains "<path>"', desc: 'HTTP URI 경로 포함 검색' },
-  { insert: 'http.host contains ', label: 'http.host contains "<host>"', desc: 'HTTP Host 헤더 포함 검색' },
-  { insert: 'dns.qry contains ', label: 'dns.qry contains "<domain>"', desc: 'DNS 질의 도메인 포함 검색' },
-  { insert: 'tls.sni contains ', label: 'tls.sni contains "<sni>"', desc: 'TLS SNI 호스트명 포함 검색' },
-  { insert: 'tcp.flags.syn == 1', label: 'tcp.flags.syn == 1', desc: 'TCP SYN 플래그 설정 패킷' },
-  { insert: 'tcp.flags.rst == 1', label: 'tcp.flags.rst == 1', desc: 'TCP RST(강제 종료) 패킷' },
-  { insert: 'tcp.flags.fin == 1', label: 'tcp.flags.fin == 1', desc: 'TCP FIN(연결 종료) 패킷' },
-  { insert: 'len > ', label: 'len > <bytes>', desc: '패킷 전체 바이트 길이 비교' },
-  { insert: 'payload.len > ', label: 'payload.len > <bytes>', desc: '페이로드 길이 비교' },
-  { insert: 'contains ""', label: 'contains "<text>"', desc: '패킷 정보/페이로드 문자열 포함 검색' },
-  { insert: 'payload contains ""', label: 'payload contains "<text>"', desc: '페이로드 본문 문자열 포함 검색' },
-  { insert: 'info contains ""', label: 'info contains "<text>"', desc: 'Info 요약 컬럼 문자열 포함 검색' },
+const STATIC_SUGGESTIONS: { insert: string; label: string; descKey: I18nKey }[] = [
+  { insert: 'http', label: 'http', descKey: 'fs.http' },
+  { insert: 'tls', label: 'tls', descKey: 'fs.tls' },
+  { insert: 'dns', label: 'dns', descKey: 'fs.dns' },
+  { insert: 'ws', label: 'ws', descKey: 'fs.ws' },
+  { insert: 'tcp', label: 'tcp', descKey: 'fs.tcp' },
+  { insert: 'udp', label: 'udp', descKey: 'fs.udp' },
+  { insert: 'icmp', label: 'icmp', descKey: 'fs.icmp' },
+  { insert: 'arp', label: 'arp', descKey: 'fs.arp' },
+  { insert: 'marked', label: 'marked', descKey: 'fs.marked' },
+  { insert: 'anomaly', label: 'anomaly', descKey: 'fs.anomaly' },
+  { insert: 'retrans', label: 'retrans', descKey: 'fs.retrans' },
+  { insert: 'ip == ', label: 'ip == <addr>', descKey: 'fs.ip' },
+  { insert: 'ip.src == ', label: 'ip.src == <addr>', descKey: 'fs.ipSrc' },
+  { insert: 'ip.dst == ', label: 'ip.dst == <addr>', descKey: 'fs.ipDst' },
+  { insert: 'port == ', label: 'port == <num>', descKey: 'fs.port' },
+  { insert: 'tcp.port == ', label: 'tcp.port == <num>', descKey: 'fs.tcpPort' },
+  { insert: 'udp.port == ', label: 'udp.port == <num>', descKey: 'fs.udpPort' },
+  { insert: 'session == ', label: 'session == <id>', descKey: 'fs.session' },
+  { insert: 'state == ', label: 'state == <state>', descKey: 'fs.state' },
+  { insert: 'phase == ', label: 'phase == <phase>', descKey: 'fs.phase' },
+  { insert: 'http.status >= ', label: 'http.status >= <code>', descKey: 'fs.httpStatus' },
+  { insert: 'http.method == ', label: 'http.method == <GET|POST>', descKey: 'fs.httpMethod' },
+  { insert: 'http.uri contains ', label: 'http.uri contains "<path>"', descKey: 'fs.httpUri' },
+  { insert: 'http.host contains ', label: 'http.host contains "<host>"', descKey: 'fs.httpHost' },
+  { insert: 'dns.qry contains ', label: 'dns.qry contains "<domain>"', descKey: 'fs.dnsQry' },
+  { insert: 'tls.sni contains ', label: 'tls.sni contains "<sni>"', descKey: 'fs.tlsSni' },
+  { insert: 'tcp.flags.syn == 1', label: 'tcp.flags.syn == 1', descKey: 'fs.tcpSyn' },
+  { insert: 'tcp.flags.rst == 1', label: 'tcp.flags.rst == 1', descKey: 'fs.tcpRst' },
+  { insert: 'tcp.flags.fin == 1', label: 'tcp.flags.fin == 1', descKey: 'fs.tcpFin' },
+  { insert: 'len > ', label: 'len > <bytes>', descKey: 'fs.len' },
+  { insert: 'payload.len > ', label: 'payload.len > <bytes>', descKey: 'fs.payloadLen' },
+  { insert: 'contains ""', label: 'contains "<text>"', descKey: 'fs.contains' },
+  { insert: 'payload contains ""', label: 'payload contains "<text>"', descKey: 'fs.payloadContains' },
+  { insert: 'info contains ""', label: 'info contains "<text>"', descKey: 'fs.infoContains' },
 ];
 
 function loadFilterHistory(): string[] {
@@ -104,8 +105,11 @@ function saveFilterHistory(items: string[]) {
   }
 }
 
-function buildSuggestions(text: string, hints: FilterDynamicHints): Suggestion[] {
-  // Check if user just typed `<field> <op> <partialValue>`
+function buildSuggestions(
+  text: string,
+  hints: FilterDynamicHints,
+  t: (key: I18nKey) => string,
+): Suggestion[] {
   const cmpMatch = text.match(/([a-zA-Z0-9_.]+)\s*(==|!=|>=|<=|>|<|contains)\s*([^\s()]*)$/);
   if (cmpMatch) {
     const field = cmpMatch[1].toLowerCase();
@@ -115,35 +119,35 @@ function buildSuggestions(text: string, hints: FilterDynamicHints): Suggestion[]
 
     let candidates: { val: string; desc: string }[] = [];
     if (field === 'ip' || field === 'ip.addr' || field === 'ip.src' || field === 'ip.dst' || field === 'src' || field === 'dst') {
-      candidates = hints.ips.map((ip) => ({ val: ip, desc: '캡처 내 IP 주소' }));
+      candidates = hints.ips.map((ip) => ({ val: ip, desc: t('fs.dynIp') }));
     } else if (field === 'port' || field === 'tcp.port' || field === 'udp.port' || field === 'src.port' || field === 'dst.port') {
-      candidates = hints.ports.map((p) => ({ val: String(p), desc: '캡처 내 포트 번호' }));
+      candidates = hints.ports.map((p) => ({ val: String(p), desc: t('fs.dynPort') }));
     } else if (field === 'session' || field === 'stream' || field === 'tcp.stream') {
       candidates = hints.sessionIds.slice(0, 15).map((id) => ({ val: String(id), desc: `Session #S${id}` }));
     } else if (field === 'state' || field === 'session.state') {
       candidates = ['ESTABLISHED', 'CLOSED', 'RESET', 'SYN_SENT', 'CLOSING', 'ACTIVE', 'COMPLETE'].map((v) => ({
         val: v,
-        desc: '세션 상태',
+        desc: t('fs.dynState'),
       }));
     } else if (field === 'phase' || field === 'session.phase') {
       candidates = ['HANDSHAKE', 'ESTABLISHED', 'DATA', 'REQ', 'RES', 'CLOSING', 'CLOSED', 'RESET', 'RETRANS'].map((v) => ({
         val: v,
-        desc: '패킷 단계',
+        desc: t('fs.dynPhase'),
       }));
     } else if (field === 'http.method' || field === 'http.request.method') {
       candidates = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'].map((v) => ({
         val: v,
-        desc: 'HTTP 메서드',
+        desc: t('fs.dynHttpMethod'),
       }));
     } else if (field === 'http.status' || field === 'http.response.code') {
       candidates = ['200', '201', '204', '301', '302', '400', '401', '403', '404', '500', '502', '503'].map((v) => ({
         val: v,
-        desc: 'HTTP 상태 코드',
+        desc: t('fs.dynHttpStatus'),
       }));
     } else if (field === 'tls.sni' || field === 'http.host' || field === 'host' || field === 'dns.qry') {
       candidates = hints.hosts.map((h) => ({
         val: op === 'contains' ? `"${h}"` : h,
-        desc: '캡처 내 호스트 / 도메인',
+        desc: t('fs.dynHost'),
       }));
     }
 
@@ -160,30 +164,33 @@ function buildSuggestions(text: string, hints: FilterDynamicHints): Suggestion[]
     }
   }
 
-  // If user ended with space after a complete token (and not an operator), offer logical connectors + fields
   if (/\S\s+$/.test(text) && !/(&&|\|\||!|\(|and|or|not|==|!=|>=|<=|>|<|contains)\s+$/i.test(text)) {
     const start = text.length;
     return [
-      { insert: '&& ', label: '&&', desc: 'AND 조건 연결', replaceStart: start },
-      { insert: '|| ', label: '||', desc: 'OR 조건 연결', replaceStart: start },
-      { insert: '&& !', label: '&& !', desc: 'AND NOT 제외 조건', replaceStart: start },
+      { insert: '&& ', label: '&&', desc: t('fs.and'), replaceStart: start },
+      { insert: '|| ', label: '||', desc: t('fs.or'), replaceStart: start },
+      { insert: '&& !', label: '&& !', desc: t('fs.andNot'), replaceStart: start },
     ];
   }
 
-  // Extract trailing word token for field/protocol matching
   const tokMatch = text.match(/([a-zA-Z0-9_.]*)$/);
   const partial = (tokMatch?.[1] || '').toLowerCase();
   const replaceStart = text.length - partial.length;
 
-  return STATIC_SUGGESTIONS.filter(
-    (s) =>
-      partial === '' ||
-      s.label.toLowerCase().includes(partial) ||
-      s.insert.toLowerCase().includes(partial) ||
-      s.desc.toLowerCase().includes(partial),
-  )
-    .slice(0, 12)
-    .map((s) => ({ ...s, replaceStart }));
+  return STATIC_SUGGESTIONS.map((s) => ({
+    insert: s.insert,
+    label: s.label,
+    desc: t(s.descKey),
+    replaceStart,
+  }))
+    .filter(
+      (s) =>
+        partial === '' ||
+        s.label.toLowerCase().includes(partial) ||
+        s.insert.toLowerCase().includes(partial) ||
+        s.desc.toLowerCase().includes(partial),
+    )
+    .slice(0, 12);
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -205,10 +212,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   filterError,
   dynamicHints,
 }) => {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(filterExpr);
   const [history, setHistory] = useState<string[]>(() => loadFilterHistory());
   const [dropdownMode, setDropdownMode] = useState<'none' | 'suggest' | 'history'>('none');
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(-1);
   const anchorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -216,7 +224,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     setDraft(filterExpr);
   }, [filterExpr]);
 
-  // Close dropdown when clicking outside
   useEffect(() => {
     const onMouseDown = (e: MouseEvent) => {
       if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
@@ -227,7 +234,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     return () => window.removeEventListener('mousedown', onMouseDown);
   }, []);
 
-  const suggestions = useMemo(() => buildSuggestions(draft, dynamicHints), [draft, dynamicHints]);
+  const suggestions = useMemo(() => buildSuggestions(draft, dynamicHints, t), [draft, dynamicHints, t]);
 
   const recordHistory = (expr: string) => {
     const trimmed = expr.trim();
@@ -257,7 +264,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     setDraft(next);
     setActiveIdx(0);
     inputRef.current?.focus();
-    // Place cursor inside quotes if suggestion ends with ""
     if (s.insert.endsWith('""')) {
       requestAnimationFrame(() => {
         const pos = next.length - 1;
@@ -339,7 +345,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       <form className="filter-row" onSubmit={submit}>
         <div className="dropdown-anchor" ref={anchorRef}>
           <div className={`filter-input-wrap ${filterError ? 'invalid' : ''}`}>
-            <Filter size={14} color={filterError ? '#fb7185' : '#64748b'} />
+            <Filter size={14} color={filterError ? 'var(--rose)' : 'var(--text-3)'} />
             <input
               ref={inputRef}
               className="filter-input"
@@ -355,7 +361,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 setDropdownMode('suggest');
               }}
               onKeyDown={handleKeyDown}
-              placeholder='Display Filter (자동 완성 Tab / 히스토리 ↑) — 예: http && http.status >= 400 | marked | ip == ...'
+              placeholder={t('filter.placeholder')}
             />
             {draft && (
               <button
@@ -366,7 +372,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   inputRef.current?.focus();
                 }}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)' }}
-                title="필터 지우기"
+                title={t('filter.clear')}
               >
                 <X size={14} />
               </button>
@@ -383,7 +389,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 setActiveIdx(-1);
                 setDropdownMode((m) => (m === 'history' ? 'none' : 'history'));
               }}
-              title={`필터 히스토리 (${history.length})`}
+              title={t('filter.historyTitle', { count: history.length })}
             >
               <Clock size={12} />
               {history.length > 0 && <span className="mono">{history.length}</span>}
@@ -393,18 +399,18 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           {dropdownMode === 'suggest' && suggestions.length > 0 && (
             <div className="dropdown-panel">
               <div className="dropdown-section-header">
-                <span>필터 자동 완성 (Tab 선택 · Enter 적용)</span>
+                <span>{t('filter.autocompleteHeader')}</span>
                 {history.length > 0 && (
                   <button
                     type="button"
                     className="btn btn-xs"
                     style={{ border: 'none', background: 'transparent', color: 'var(--accent)' }}
                     onClick={() => {
-                      setActiveIdx(0);
+                      setActiveIdx(-1);
                       setDropdownMode('history');
                     }}
                   >
-                    히스토리 보기 ({history.length})
+                    {t('filter.showHistory', { count: history.length })}
                   </button>
                 )}
               </div>
@@ -429,7 +435,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           {dropdownMode === 'history' && (
             <div className="dropdown-panel">
               <div className="dropdown-section-header">
-                <span>최근 사용한 디스플레이 필터</span>
+                <span>{t('filter.recentFilters')}</span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
                     type="button"
@@ -440,7 +446,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                       setDropdownMode('suggest');
                     }}
                   >
-                    자동 완성 보기
+                    {t('filter.showAutocomplete')}
                   </button>
                   {history.length > 0 && (
                     <button
@@ -449,14 +455,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                       style={{ border: 'none', background: 'transparent', color: 'var(--rose)' }}
                       onClick={clearHistory}
                     >
-                      <Trash2 size={11} /> 전체 삭제
+                      <Trash2 size={11} /> {t('filter.clearAll')}
                     </button>
                   )}
                 </div>
               </div>
               {history.length === 0 ? (
                 <div style={{ padding: '10px 8px', fontSize: 12, color: 'var(--text-3)' }}>
-                  저장된 필터 히스토리가 없습니다.
+                  {t('filter.noHistory')}
                 </div>
               ) : (
                 history.map((item, idx) => (
@@ -469,7 +475,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                     }}
                   >
                     <div className="dropdown-item-main">
-                      <Clock size={12} color="#64748b" />
+                      <Clock size={12} color="var(--text-3)" />
                       <span className="dropdown-item-code">{item}</span>
                     </div>
                     <button
@@ -480,7 +486,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                         e.stopPropagation();
                         removeHistoryItem(item);
                       }}
-                      title="히스토리에서 삭제"
+                      title={t('filter.deleteHistory')}
                     >
                       <X size={12} />
                     </button>
@@ -492,7 +498,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </div>
 
         <button type="submit" className="btn btn-primary">
-          적용
+          {t('filter.apply')}
         </button>
         <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)', minWidth: 110, textAlign: 'right' }}>
           {matchedCount.toLocaleString()} / {totalCount.toLocaleString()} pkts
@@ -501,12 +507,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
       {filterError && (
         <div style={{ fontSize: 11.5, color: 'var(--rose)', fontFamily: 'var(--mono)' }}>
-          필터 문법 오류: {filterError}
+          {t('filter.syntaxError', { err: filterError })}
         </div>
       )}
 
       <div className="filter-chips">
-        <span style={{ fontSize: 11, color: 'var(--text-3)', marginRight: 2 }}>빠른 필터:</span>
+        <span style={{ fontSize: 11, color: 'var(--text-3)', marginRight: 2 }}>{t('filter.quickFilters')}</span>
         {QUICK_PROTOS.map((proto) => {
           const active = protocolFilter.toUpperCase() === proto;
           const col = protocolColor(proto);
@@ -526,28 +532,29 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <button
           className={`chip chip-danger ${anomalyOnly ? 'active' : ''}`}
           onClick={onToggleAnomaly}
-          title="재전송, RST, HTTP 4xx/5xx, DNS 오류 패킷만 표시"
+          title={t('filter.anomaliesTitle')}
         >
           <AlertTriangle size={11} />
-          이상 패킷만
+          {t('filter.anomaliesOnly')}
         </button>
 
         <button
           className={`chip chip-amber ${markedOnly ? 'active' : ''}`}
           onClick={onToggleMarked}
-          title="마커가 표시된 패킷만 필터링 (단축키 M으로 마커 토글)"
+          title={t('filter.markedTitle')}
         >
           <Bookmark size={11} fill={markedOnly || markedCount > 0 ? 'currentColor' : 'none'} />
-          마커만{markedCount > 0 ? ` (${markedCount})` : ''}
+          {t('filter.markedOnly')}
+          {markedCount > 0 ? ` (${markedCount})` : ''}
         </button>
 
         {markedCount > 0 && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-            <button className="btn btn-xs" onClick={onPrevMark} title="이전 마커 패킷으로 이동">
-              <ChevronLeft size={12} /> 이전 마커
+            <button className="btn btn-xs" onClick={onPrevMark} title={t('filter.prevMarkTitle')}>
+              <ChevronLeft size={12} /> {t('filter.prevMark')}
             </button>
-            <button className="btn btn-xs" onClick={onNextMark} title="다음 마커 패킷으로 이동">
-              다음 마커 <ChevronRight size={12} />
+            <button className="btn btn-xs" onClick={onNextMark} title={t('filter.nextMarkTitle')}>
+              {t('filter.nextMark')} <ChevronRight size={12} />
             </button>
           </div>
         )}
@@ -556,9 +563,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <button
             className="chip chip-session active"
             onClick={onClearSessionFilter}
-            title="클릭하여 세션 필터 해제"
+            title={t('filter.unpinSessionTitle')}
           >
-            Session #S{sessionFilter} 고정 중
+            {t('filter.pinnedSession', { id: sessionFilter })}
             <X size={11} />
           </button>
         )}

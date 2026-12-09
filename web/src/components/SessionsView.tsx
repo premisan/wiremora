@@ -12,6 +12,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api, formatBytes, formatMs, phaseBadgeClass, protocolColor, stateBadgeClass } from '../api';
+import { useI18n } from '../i18n';
 import type { SessionDetail, SessionInfo } from '../types';
 
 interface SessionsViewProps {
@@ -31,6 +32,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
   onFilterBySession,
   onOpenFollowStream,
 }) => {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [stateFilter, setStateFilter] = useState('');
   const [onlyAnomaly, setOnlyAnomaly] = useState(false);
@@ -90,9 +92,9 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
   if (sessions.length === 0) {
     return (
       <div className="empty-state">
-        <GitBranch size={28} color="#64748b" />
-        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-0)' }}>추적된 세션이 없습니다</div>
-        <div style={{ fontSize: 12.5 }}>패킷을 실시간 캡처하거나 PCAP / PCAPNG 파일을 열면 커넥션 흐름이 자동으로 구성됩니다.</div>
+        <GitBranch size={28} color="var(--text-3)" />
+        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-0)' }}>{t('sessions.emptyTitle')}</div>
+        <div style={{ fontSize: 12.5 }}>{t('sessions.emptyDesc')}</div>
       </div>
     );
   }
@@ -106,13 +108,13 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
         <div className="pane-header" style={{ height: 'auto', padding: '10px 12px', flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="pane-title">
-              <GitBranch size={13} /> 커넥션 · 세션 목록 ({filtered.length})
+              <GitBranch size={13} /> {t('sessions.listTitle', { count: filtered.length })}
             </span>
             <button
               className={`chip chip-danger ${onlyAnomaly ? 'active' : ''}`}
               onClick={() => setOnlyAnomaly((v) => !v)}
             >
-              <AlertTriangle size={10} /> 이상 세션만
+              <AlertTriangle size={10} /> {t('sessions.anomalyOnly')}
             </button>
           </div>
           <input
@@ -125,11 +127,11 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
             }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="IP, 포트, 호스트명(SNI), 프로토콜 검색..."
+            placeholder={t('sessions.searchPlaceholder')}
           />
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
             <button className={`chip ${stateFilter === '' ? 'active' : ''}`} onClick={() => setStateFilter('')}>
-              전체
+              {t('sessions.allStates')}
             </button>
             {states.map((st) => (
               <button
@@ -177,7 +179,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                         e.stopPropagation();
                         openSessionInNewTab(s.id);
                       }}
-                      title={`Session #S${s.id} 새 브라우저 탭에서 열기`}
+                      title={t('sessions.openNewTabTitle', { id: s.id })}
                     >
                       <ExternalLink size={11} />
                     </button>
@@ -206,13 +208,13 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                     {s.retransCount > 0 && (
                       <span style={{ color: 'var(--orange)' }}>
                         <RefreshCw size={10} style={{ display: 'inline', marginRight: 2 }} />
-                        재전송 {s.retransCount}
+                        {t('sessions.retrans', { count: s.retransCount })}
                       </span>
                     )}
                     {s.anomalyCount > 0 && (
                       <span style={{ color: 'var(--rose)' }}>
                         <AlertTriangle size={10} style={{ display: 'inline', marginRight: 2 }} />
-                        이상 {s.anomalyCount}
+                        {t('sessions.anomalies', { count: s.anomalyCount })}
                       </span>
                     )}
                   </div>
@@ -260,15 +262,15 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                 <button
                   className="btn btn-xs"
                   onClick={() => openSessionInNewTab(detail.id)}
-                  title={`Session #S${detail.id}을 새 브라우저 탭에서 열기`}
+                  title={t('sessions.openNewTabTitle', { id: detail.id })}
                 >
-                  <ExternalLink size={12} /> 새 탭에서 열기
+                  <ExternalLink size={12} /> {t('sessions.openNewTab')}
                 </button>
                 <button className="btn btn-xs" onClick={() => onFilterBySession(detail.id)}>
-                  <Filter size={12} /> 이 세션 패킷만 보기
+                  <Filter size={12} /> {t('sessions.filterSession')}
                 </button>
                 <button className="btn btn-xs btn-primary" onClick={() => onOpenFollowStream(detail.id)}>
-                  <MessageSquareText size={12} /> Follow Stream ({detail.chunks?.length ?? 0})
+                  <MessageSquareText size={12} /> {t('sessions.followStream', { count: detail.chunks?.length ?? 0 })}
                 </button>
               </div>
             </div>
@@ -276,7 +278,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
             <div className="flow-canvas">
               <div className="swimlane-header">
                 <div className="endpoint-box" style={{ borderColor: '#38bdf855' }}>
-                  <div className="endpoint-role" style={{ color: '#38bdf8' }}>
+                  <div className="endpoint-role" style={{ color: 'var(--accent)' }}>
                     Client / Initiator
                   </div>
                   <div className="endpoint-addr">
@@ -286,9 +288,9 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                 </div>
 
                 <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--text-2)' }}>
-                  연결 생성부터 종료까지의 패킷 흐름 ({detail.events.length} frames)
+                  {t('sessions.flowTitle', { count: detail.events.length })}
                   <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>
-                    각 화살표를 클릭하면 해당 패킷의 상세 분석 화면으로 이동합니다
+                    {t('sessions.flowHint')}
                   </div>
                 </div>
 
@@ -319,7 +321,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                         <div>#{ev.packetId}</div>
                         <div
                           style={{ color: 'var(--text-3)', fontSize: 10.5 }}
-                          title="세션 내 직전 패킷과의 시간 간격 (Δ)"
+                          title={t('sessions.deltaTitle')}
                         >
                           Δ +{formatMs(ev.deltaMs)}
                         </div>
@@ -344,7 +346,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                               </span>
                             )}
                             {ev.marked && (
-                              <span className="badge badge-amber" title={ev.markNote || '마커된 패킷'}>
+                              <span className="badge badge-amber" title={ev.markNote || t('tree.markedBtn')}>
                                 <Bookmark size={10} fill="currentColor" />
                                 {ev.markNote || 'MARK'}
                               </span>
@@ -391,7 +393,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                         <div>{isC2S ? 'C → S' : 'S → C'}</div>
                         <div
                           style={{ color: 'var(--text-2)' }}
-                          title={`세션 시작 기준 경과 시간 (전체 캡처 기준: +${ev.relTimeSec.toFixed(6)}s)`}
+                          title={t('sessions.elapsedTitle', { sec: ev.relTimeSec.toFixed(6) })}
                         >
                           T+{formatMs(ev.sessionElapsedMs)}
                         </div>
@@ -403,7 +405,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
             </div>
           </>
         ) : (
-          <div className="empty-state">왼쪽에서 세션을 선택하여 연결 흐름을 확인하세요.</div>
+          <div className="empty-state">{t('sessions.selectPrompt')}</div>
         )}
       </div>
     </div>

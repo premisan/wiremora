@@ -215,8 +215,33 @@ export function stateBadgeClass(state: string): string {
 export function relationBadgeInfo(
   relationType?: string,
   selectedId?: number | null,
+  lang: 'en' | 'ko' = 'en',
 ): { label: string; tooltip: string } {
-  const ref = selectedId ? `#${selectedId}` : '선택 패킷';
+  const ref = selectedId ? `#${selectedId}` : lang === 'ko' ? '선택 패킷' : 'selected';
+  if (lang === 'en') {
+    switch (relationType) {
+      case 'HTTP_REQ':
+        return { label: `HTTP Req of ${ref}`, tooltip: `HTTP request paired with response ${ref}` };
+      case 'HTTP_RES':
+        return { label: `HTTP Res of ${ref}`, tooltip: `HTTP response paired with request ${ref}` };
+      case 'DNS_QUERY':
+        return { label: `DNS Query of ${ref}`, tooltip: `DNS query paired with answer ${ref}` };
+      case 'DNS_ANSWER':
+        return { label: `DNS Answer of ${ref}`, tooltip: `DNS answer paired with query ${ref}` };
+      case 'ICMP_REQ':
+        return { label: `Ping Req of ${ref}`, tooltip: `ICMP Echo request paired with reply ${ref}` };
+      case 'ICMP_REPLY':
+        return { label: `Ping Reply of ${ref}`, tooltip: `ICMP Echo reply paired with request ${ref}` };
+      case 'ARP_REQ':
+        return { label: `ARP Req of ${ref}`, tooltip: `ARP request paired with reply ${ref}` };
+      case 'ARP_REPLY':
+        return { label: `ARP Reply of ${ref}`, tooltip: `ARP reply paired with request ${ref}` };
+      case 'RETRANS_OF':
+        return { label: `Original of ${ref}`, tooltip: `Original segment retransmitted by ${ref}` };
+      default:
+        return { label: `Paired with ${ref}`, tooltip: `Packet directly paired with ${ref}` };
+    }
+  }
   switch (relationType) {
     case 'HTTP_REQ':
       return {

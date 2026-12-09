@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bookmark, Check, ChevronDown, ChevronRight, Cpu, Layers, Loader2 } from 'lucide-react';
 import { api } from '../api';
+import { useI18n } from '../i18n';
 import type { Field, Layer, PacketDetail } from '../types';
 
 interface ProtocolTreeProps {
@@ -16,6 +17,7 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
   onHighlightRange,
   onUpdateMark,
 }) => {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState<Record<number, boolean>>({ 0: false, 1: false, 2: true, 3: true, 4: true });
   const [deepLayers, setDeepLayers] = useState<Layer[] | null>(null);
   const [useDeep, setUseDeep] = useState(false);
@@ -37,11 +39,11 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
       <div className="inspector-col" style={{ flex: 1 }}>
         <div className="pane-header">
           <div className="pane-title">
-            <Layers size={13} /> 프로토콜 계층 트리
+            <Layers size={13} /> {t('tree.title')}
           </div>
         </div>
         <div className="empty-state" style={{ fontSize: 12 }}>
-          패킷을 선택하면 계층별 프로토콜 구조가 표시됩니다.
+          {t('tree.empty')}
         </div>
       </div>
     );
@@ -70,7 +72,7 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
       });
       setExpanded(nextExp);
     } catch (e) {
-      setDeepErr(e instanceof Error ? e.message : 'tshark 심층 분석 실패');
+      setDeepErr(e instanceof Error ? e.message : t('tree.tsharkErr'));
     } finally {
       setLoadingDeep(false);
     }
@@ -98,7 +100,7 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
       <div className="pane-header">
         <div className="pane-title">
           <Layers size={13} />
-          Packet #{packet.id} 프로토콜 트리
+          {t('tree.packetTitle', { id: packet.id })}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {editingNote ? (
@@ -126,9 +128,9 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') setEditingNote(false);
                 }}
-                placeholder="마커 메모 입력..."
+                placeholder={t('tree.notePlaceholder')}
               />
-              <button type="submit" className="btn btn-xs btn-primary" title="메모 저장">
+              <button type="submit" className="btn btn-xs btn-primary" title={t('tree.saveNoteTitle')}>
                 <Check size={11} />
               </button>
             </form>
@@ -138,10 +140,10 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
                 className={`btn btn-xs ${packet.marked ? 'chip-amber active' : ''}`}
                 style={packet.marked ? { borderColor: 'var(--amber)', color: 'var(--amber)', background: 'rgba(251,191,36,0.14)' } : undefined}
                 onClick={() => onUpdateMark(packet.id, !packet.marked, packet.markNote)}
-                title="현재 패킷에 마커 표시 / 해제 (단축키 M)"
+                title={t('tree.markToggleTitle')}
               >
                 <Bookmark size={11} fill={packet.marked ? 'currentColor' : 'none'} />
-                {packet.marked ? '마커됨' : '마커'}
+                {packet.marked ? t('tree.markedBtn') : t('tree.markBtn')}
               </button>
               {packet.marked && (
                 <button
@@ -150,9 +152,9 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
                     setNoteDraft(packet.markNote || '');
                     setEditingNote(true);
                   }}
-                  title="마커 메모 편집"
+                  title={t('tree.editNoteTitle')}
                 >
-                  {packet.markNote ? `메모: ${packet.markNote}` : '+ 메모'}
+                  {packet.markNote ? t('tree.noteLabel', { note: packet.markNote }) : t('tree.addNote')}
                 </button>
               )}
             </>
@@ -162,10 +164,10 @@ export const ProtocolTree: React.FC<ProtocolTreeProps> = ({
               className={`btn btn-xs ${useDeep ? 'btn-primary' : ''}`}
               onClick={toggleDeep}
               disabled={loadingDeep}
-              title="로컬 Wireshark tshark 엔진으로 심층 프로토콜 디섹션 수행"
+              title={t('tree.tsharkTitle')}
             >
               {loadingDeep ? <Loader2 size={11} className="spin" /> : <Cpu size={11} />}
-              {useDeep ? 'tshark 심층 모드 ON' : 'tshark 심층 분석'}
+              {useDeep ? t('tree.tsharkOn') : t('tree.tsharkOff')}
             </button>
           )}
         </div>
