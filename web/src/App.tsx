@@ -1066,6 +1066,8 @@ export const App: React.FC = () => {
             state={searchState}
             onChangeState={setSearchState}
             onJumpToHit={(pid, spans, q) => handleJumpToPacket(pid, spans, q)}
+            onOpenSessionFlow={handleOpenSessionFlow}
+            onOpenFollowStream={setFollowSessionId}
           />
         )}
 

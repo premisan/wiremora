@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Bookmark, Clock, Search, Trash2, X } from 'lucide-react';
+import { Bookmark, Clock, GitBranch, MessageSquareText, Search, Trash2, X } from 'lucide-react';
 import { api, protocolColor } from '../api';
 import { useI18n } from '../i18n';
 import type { SearchHistoryItem, SearchMode, SearchSpan, SearchState } from '../types';
@@ -8,6 +8,8 @@ interface SearchViewProps {
   state: SearchState;
   onChangeState: (updater: (prev: SearchState) => SearchState) => void;
   onJumpToHit: (packetId: number, spans: SearchSpan[], query: string) => void;
+  onOpenSessionFlow: (sessionId: number) => void;
+  onOpenFollowStream: (sessionId: number) => void;
 }
 
 const SEARCH_HISTORY_KEY = 'wireremora.searchHistory.v1';
@@ -39,6 +41,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
   state,
   onChangeState,
   onJumpToHit,
+  onOpenSessionFlow,
+  onOpenFollowStream,
 }) => {
   const { t } = useI18n();
   const [history, setHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
@@ -477,9 +481,34 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   <span className="badge badge-amber">{t('search.matchCount', { count: h.matchCount })}</span>
                   <span className="badge badge-slate">{h.location}</span>
                 </div>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: 'var(--accent)' }}>
-                  {t('search.openPacket')} <ArrowUpRight size={13} />
-                </span>
+                {h.sessionId ? (
+                  <div style={{ display: 'inline-flex', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenSessionFlow(h.sessionId!);
+                      }}
+                      title={t('table.openFlowTitle')}
+                      aria-label={t('table.openFlowTitle')}
+                    >
+                      <GitBranch size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenFollowStream(h.sessionId!);
+                      }}
+                      title={t('table.followStreamTitle')}
+                      aria-label={t('table.followStreamTitle')}
+                    >
+                      <MessageSquareText size={11} />
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
               <div style={{ fontSize: 11.5, color: 'var(--text-2)', marginTop: 4 }}>{h.info}</div>
