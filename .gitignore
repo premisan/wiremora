@@ -1,0 +1,13 @@
+# Build outputs
+/wireremora
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+
+# Frontend dependencies & build cache
+/web/node_modules/
+/web/dist/
+*.tsbuildinfo
+
+# OS / IDE
+.DS_Store
+*.swp

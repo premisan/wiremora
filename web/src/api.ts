@@ -1,0 +1,272 @@
+import type {
+  AnalyticsData,
+  EngineStatus,
+  InterfaceInfo,
+  Layer,
+  PacketDetail,
+  PacketSummary,
+  SearchHit,
+  SessionDetail,
+  SessionInfo,
+} from './types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getStatus: () => request<EngineStatus>('/api/status'),
+
+  getInterfaces: () =>
+    request<{ interfaces: InterfaceInfo[] }>('/api/interfaces').then((r) => r.interfaces || []),
+
+  startCapture: (iface: string, bpf: string, reset: boolean) =>
+    request<EngineStatus>('/api/capture/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interface: iface, bpf, reset }),
+    }),
+
+  stopCapture: () =>
+    request<EngineStatus>('/api/capture/stop', { method: 'POST' }),
+
+  clear: (keepLive = false) =>
+    request<EngineStatus>(keepLive ? '/api/clear?keepLive=1' : '/api/clear', { method: 'POST' }),
+
+  uploadFile: async (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ loaded: number; name: string; status: EngineStatus }>('/api/upload', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  getPackets: (params: {
+    filter?: string;
+    session?: number | null;
+    protocol?: string;
+    anomaly?: boolean;
+    marked?: boolean;
+    offset?: number;
+    limit?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.filter) sp.set('filter', params.filter);
+    if (params.session) sp.set('session', String(params.session));
+    if (params.protocol) sp.set('protocol', params.protocol);
+    if (params.anomaly) sp.set('anomaly', '1');
+    if (params.marked) sp.set('marked', '1');
+    if (params.offset) sp.set('offset', String(params.offset));
+    sp.set('limit', String(params.limit || 2000));
+    return request<{ total: number; matched: number; offset: number; packets: PacketSummary[] }>(
+      `/api/packets?${sp.toString()}`,
+    );
+  },
+
+  getPacketDetail: (id: number) => request<PacketDetail>(`/api/packets/${id}`),
+
+  deepDissectPacket: (id: number) =>
+    request<{ packetId: number; layers: Layer[] }>(`/api/packets/${id}/deep`),
+
+  setPacketMark: (id: number, body: { marked?: boolean; note?: string }) =>
+    request<{ packet: PacketSummary; status: EngineStatus }>(`/api/packets/${id}/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+
+  getSessions: (params?: { protocol?: string; state?: string; anomaly?: boolean }) => {
+    const sp = new URLSearchParams();
+    if (params?.protocol) sp.set('protocol', params.protocol);
+    if (params?.state) sp.set('state', params.state);
+    if (params?.anomaly) sp.set('anomaly', '1');
+    return request<{ total: number; sessions: SessionInfo[] }>(`/api/sessions?${sp.toString()}`).then(
+      (r) => r.sessions || [],
+    );
+  },
+
+  getSessionDetail: (id: number) => request<SessionDetail>(`/api/sessions/${id}`),
+
+  search: (params: { q: string; mode: 'text' | 'regex' | 'hex'; caseSensitive: boolean; scope: 'all' | 'payload' }) => {
+    const sp = new URLSearchParams({
+      q: params.q,
+      mode: params.mode,
+      case: params.caseSensitive ? '1' : '0',
+      scope: params.scope,
+    });
+    return request<{ query: string; mode: string; total: number; hits: SearchHit[] }>(
+      `/api/search?${sp.toString()}`,
+    );
+  },
+
+  getAnalytics: () => request<AnalyticsData>('/api/analytics'),
+
+  exportUrl: (filter?: string, session?: number | null, filename?: string, format: 'pcapng' | 'pcap' = 'pcapng') => {
+    const sp = new URLSearchParams();
+    if (filter) sp.set('filter', filter);
+    if (session) sp.set('session', String(session));
+    if (filename) sp.set('filename', filename);
+    sp.set('format', format);
+    const endpoint = format === 'pcap' ? '/api/export.pcap' : '/api/export.pcapng';
+    return `${endpoint}?${sp.toString()}`;
+  },
+};
+
+export function defaultSaveFilename(prefix = 'wireremora', ext: 'pcapng' | 'pcap' = 'pcapng'): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const time = `${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+  return `${prefix}-${date}_${time}.${ext}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatMs(ms: number): string {
+  if (ms < 1) return `${(ms * 1000).toFixed(0)}µs`;
+  if (ms < 1000) return `${ms.toFixed(1)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+export function protocolColor(proto: string): string {
+  switch (proto.toUpperCase()) {
+    case 'HTTP':
+      return '#34d399';
+    case 'TLS':
+    case 'HTTPS':
+      return '#38bdf8';
+    case 'WS':
+      return '#a78bfa';
+    case 'DNS':
+      return '#fbbf24';
+    case 'TCP':
+      return '#60a5fa';
+    case 'UDP':
+      return '#22d3ee';
+    case 'ICMP':
+    case 'ICMPV6':
+      return '#f472b6';
+    case 'ARP':
+      return '#fb923c';
+    case 'SYSLOG':
+      return '#2dd4bf';
+    case 'SSH':
+      return '#c084fc';
+    default:
+      return '#94a3b8';
+  }
+}
+
+export function phaseBadgeClass(phase?: string): string {
+  switch (phase) {
+    case 'HANDSHAKE':
+      return 'badge-cyan';
+    case 'ESTABLISHED':
+      return 'badge-emerald';
+    case 'CLOSING':
+    case 'CLOSED':
+      return 'badge-slate';
+    case 'RESET':
+      return 'badge-red';
+    case 'RETRANS':
+      return 'badge-orange';
+    case 'REQ':
+      return 'badge-blue';
+    case 'RES':
+      return 'badge-violet';
+    case 'DATA':
+      return 'badge-indigo';
+    default:
+      return 'badge-muted';
+  }
+}
+
+export function stateBadgeClass(state: string): string {
+  switch (state) {
+    case 'ESTABLISHED':
+    case 'ACTIVE':
+      return 'badge-emerald';
+    case 'CLOSED':
+    case 'COMPLETE':
+      return 'badge-slate';
+    case 'RESET':
+      return 'badge-red';
+    case 'SYN_SENT':
+    case 'SYN_RCVD':
+    case 'QUERY':
+      return 'badge-cyan';
+    case 'CLOSING':
+      return 'badge-amber';
+    default:
+      return 'badge-muted';
+  }
+}
+
+export function relationBadgeInfo(
+  relationType?: string,
+  selectedId?: number | null,
+): { label: string; tooltip: string } {
+  const ref = selectedId ? `#${selectedId}` : '선택 패킷';
+  switch (relationType) {
+    case 'HTTP_REQ':
+      return {
+        label: `${ref}의 HTTP 요청`,
+        tooltip: `선택한 HTTP 응답(${ref})에 대응하는 요청 패킷입니다`,
+      };
+    case 'HTTP_RES':
+      return {
+        label: `${ref}의 HTTP 응답`,
+        tooltip: `선택한 HTTP 요청(${ref})에 대한 응답 패킷입니다`,
+      };
+    case 'DNS_QUERY':
+      return {
+        label: `${ref}의 DNS 질의`,
+        tooltip: `선택한 DNS 응답(${ref})에 대응하는 질의 패킷입니다`,
+      };
+    case 'DNS_ANSWER':
+      return {
+        label: `${ref}의 DNS 응답`,
+        tooltip: `선택한 DNS 질의(${ref})에 대한 응답 패킷입니다`,
+      };
+    case 'ICMP_REQ':
+      return {
+        label: `${ref}의 Ping 요청`,
+        tooltip: `선택한 ICMP 응답(${ref})에 대응하는 Echo 요청입니다`,
+      };
+    case 'ICMP_REPLY':
+      return {
+        label: `${ref}의 Ping 응답`,
+        tooltip: `선택한 ICMP 요청(${ref})에 대한 Echo 응답입니다`,
+      };
+    case 'ARP_REQ':
+      return {
+        label: `${ref}의 ARP 요청`,
+        tooltip: `선택한 ARP 응답(${ref})에 대응하는 요청입니다`,
+      };
+    case 'ARP_REPLY':
+      return {
+        label: `${ref}의 ARP 응답`,
+        tooltip: `선택한 ARP 요청(${ref})에 대한 응답입니다`,
+      };
+    case 'RETRANS_OF':
+      return {
+        label: `${ref}의 원본 패킷`,
+        tooltip: `선택한 TCP 재전송 패킷(${ref})의 최초 전송 원본입니다`,
+      };
+    default:
+      return {
+        label: `${ref}의 대응 패킷`,
+        tooltip: `선택한 패킷(${ref})과 1:1로 대응되는 패킷입니다`,
+      };
+  }
+}

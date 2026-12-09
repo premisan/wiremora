@@ -1,0 +1,193 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/premisan/wireremora/internal/pcapio"
+	"github.com/premisan/wireremora/internal/server"
+	"github.com/premisan/wireremora/internal/store"
+	"github.com/premisan/wireremora/internal/webui"
+)
+
+const version = "0.1.0"
+
+func main() {
+	var (
+		port       int
+		host       string
+		readFile   string
+		iface      string
+		bpf        string
+		fromStdin  bool
+		noOpen     bool
+		maxPackets int
+		showVer    bool
+	)
+
+	flag.IntVar(&port, "p", 8088, "HTTP server port")
+	flag.IntVar(&port, "port", 8088, "HTTP server port")
+	flag.StringVar(&host, "host", "127.0.0.1", "HTTP bind host")
+	flag.StringVar(&readFile, "r", "", "Read packets from a .pcap/.pcapng file")
+	flag.StringVar(&readFile, "read", "", "Read packets from a .pcap/.pcapng file")
+	flag.StringVar(&iface, "i", "", "Start live capture on network interface (e.g. en0, lo0)")
+	flag.StringVar(&iface, "interface", "", "Start live capture on network interface")
+	flag.StringVar(&bpf, "f", "", "BPF capture filter for live capture (e.g. 'tcp port 443')")
+	flag.StringVar(&bpf, "bpf", "", "BPF capture filter for live capture")
+	flag.BoolVar(&fromStdin, "stdin", false, "Read streaming PCAP/PCAPNG packets from stdin")
+	flag.BoolVar(&noOpen, "no-open", false, "Do not automatically open the web browser")
+	flag.IntVar(&maxPackets, "max-packets", 100000, "Maximum packets to keep in memory")
+	flag.BoolVar(&showVer, "version", false, "Print version and exit")
+
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, `WireRemora v%s — Web-based Real-time Packet & Session Analyzer
+
+Usage:
+  wireremora [flags] [capture.pcap | -]
+
+Examples:
+  wireremora                         # Start web UI on http://127.0.0.1:8088
+  wireremora capture.pcapng          # Open and analyze a saved capture file
+  wireremora -i en0 -p 9090          # Live capture on en0, serve UI on port 9090
+  tcpdump -U -w - | wireremora -     # Stream live PCAP from stdin
+
+Flags:
+`, version)
+		flag.PrintDefaults()
+	}
+
+	flag.Parse()
+
+	if showVer {
+		fmt.Printf("wireremora v%s\n", version)
+		return
+	}
+
+	// Handle positional file or '-' for stdin
+	if flag.NArg() > 0 && readFile == "" && !fromStdin {
+		arg := flag.Arg(0)
+		if arg == "-" {
+			fromStdin = true
+		} else {
+			readFile = arg
+		}
+	}
+
+	st := store.New(maxPackets)
+
+	// Load initial source if specified
+	switch {
+	case readFile != "":
+		f, err := os.Open(readFile)
+		if err != nil {
+			log.Fatalf("failed to open %s: %v", readFile, err)
+		}
+		n, err := st.LoadPCAPStream(f, filepath.Base(readFile))
+		f.Close()
+		if err != nil {
+			log.Fatalf("failed to read capture %s: %v", readFile, err)
+		}
+		log.Printf("Loaded %d packets from %s", n, readFile)
+
+	case fromStdin:
+		st.Clear("stdin stream", "stdin")
+		go streamStdin(st)
+
+	case iface != "":
+		if err := st.StartLive(iface, bpf, true); err != nil {
+			log.Printf("Warning: live capture on %s failed to start: %v", iface, err)
+		} else {
+			log.Printf("Started live capture on interface %s", iface)
+		}
+	}
+
+	srv := server.New(st, webui.FS())
+	addr := fmt.Sprintf("%s:%d", host, port)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("failed to listen on %s: %v", addr, err)
+	}
+
+	url := fmt.Sprintf("http://%s", ln.Addr().String())
+	httpServer := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	log.Printf("WireRemora v%s listening at %s", version, url)
+	if st.Status().TShark.Available {
+		log.Printf("Hybrid engine: built-in fast dissector + %s", st.Status().TShark.Version)
+	} else {
+		log.Printf("Engine: built-in fast dissector (tshark not found; deep dissection disabled)")
+	}
+
+	if !noOpen {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			openBrowser(url)
+		}()
+	}
+
+	// Graceful shutdown on SIGINT / SIGTERM
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("http server error: %v", err)
+		}
+	}()
+
+	<-sigCh
+	log.Printf("Shutting down WireRemora...")
+	st.StopLive()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(ctx)
+}
+
+func streamStdin(st *store.Store) {
+	reader, err := pcapio.NewReader(os.Stdin)
+	if err != nil {
+		log.Printf("stdin pcap error: %v", err)
+		return
+	}
+	for {
+		raw, err := reader.NextPacket()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				log.Printf("stdin stream stopped: %v", err)
+			}
+			return
+		}
+		st.AddRawPacket(raw, true)
+	}
+}
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "linux":
+		cmd = exec.Command("xdg-open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	default:
+		return
+	}
+	_ = cmd.Start()
+}

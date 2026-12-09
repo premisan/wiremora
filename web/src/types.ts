@@ -1,0 +1,269 @@
+export interface Field {
+  name: string;
+  value: string;
+  offset: number;
+  length: number;
+  children?: Field[];
+}
+
+export interface Layer {
+  name: string;
+  summary: string;
+  offset: number;
+  length: number;
+  fields: Field[];
+}
+
+export interface PacketSummary {
+  id: number;
+  timestamp: string;
+  relTimeSec: number;
+  deltaMs: number;
+  length: number;
+  srcIp: string;
+  dstIp: string;
+  srcPort?: number;
+  dstPort?: number;
+  transport?: string;
+  protocol: string;
+  info: string;
+  sessionId?: number;
+  sessionColor?: string;
+  direction?: 'c2s' | 's2c' | string;
+  sessionPhase?: string;
+  relatedPacket?: number;
+  relationType?: string;
+  marked?: boolean;
+  markNote?: string;
+  anomalies?: string[];
+  tcpFlags?: string;
+  payloadLen: number;
+}
+
+export interface PacketDetail {
+  id: number;
+  timestamp: string;
+  relTimeSec: number;
+  deltaMs: number;
+  captureLen: number;
+  originalLen: number;
+  linkType: number;
+  srcIp: string;
+  dstIp: string;
+  srcPort?: number;
+  dstPort?: number;
+  srcMac?: string;
+  dstMac?: string;
+  transport?: string;
+  protocol: string;
+  info: string;
+  sessionId?: number;
+  sessionColor?: string;
+  direction?: string;
+  sessionPhase?: string;
+  relatedPacket?: number;
+  relationType?: string;
+  marked?: boolean;
+  markNote?: string;
+  anomalies?: string[];
+  payloadOffset: number;
+  payloadLen: number;
+  payloadText?: string;
+  layers: Layer[];
+  rawBytes: number[];
+  sessionState?: string;
+  sessionHost?: string;
+  sessionPackets?: number;
+  nextInSession?: number;
+  prevInSession?: number;
+  tcp?: {
+    srcPort: number;
+    dstPort: number;
+    seq: number;
+    ack: number;
+    relSeq: number;
+    relAck: number;
+    flags: number;
+    flagStr: string;
+    window: number;
+    payloadLen: number;
+    isRetrans?: boolean;
+  };
+  http?: {
+    isRequest: boolean;
+    method?: string;
+    uri?: string;
+    version?: string;
+    statusCode?: number;
+    statusText?: string;
+    host?: string;
+    contentType?: string;
+    headers?: Record<string, string>;
+    bodyOffset?: number;
+    bodyPreview?: string;
+  };
+  dns?: {
+    txId: number;
+    isResponse: boolean;
+    rcode: number;
+    rcodeName: string;
+    questions?: string[];
+    answers?: string[];
+  };
+  tls?: {
+    recordType: string;
+    version: string;
+    handshakeType?: string;
+    sni?: string;
+    cipherSuite?: string;
+  };
+}
+
+export interface SessionInfo {
+  id: number;
+  key: string;
+  color: string;
+  transport: string;
+  protocol: string;
+  clientIp: string;
+  clientPort?: number;
+  serverIp: string;
+  serverPort?: number;
+  hostName?: string;
+  state: string;
+  startTime: string;
+  endTime: string;
+  durationMs: number;
+  handshakeMs?: number;
+  packetCount: number;
+  bytesTotal: number;
+  bytesC2S: number;
+  bytesS2C: number;
+  retransCount: number;
+  anomalyCount: number;
+  anomalies?: string[];
+  packetIds: number[];
+}
+
+export interface TimelineEvent {
+  packetId: number;
+  timestamp: string;
+  relTimeSec: number;
+  sessionElapsedMs: number;
+  deltaMs: number;
+  direction: 'c2s' | 's2c' | string;
+  protocol: string;
+  phase: string;
+  tcpFlags?: string;
+  length: number;
+  payloadLen: number;
+  info: string;
+  anomalies?: string[];
+  relatedPacket?: number;
+  marked?: boolean;
+  markNote?: string;
+}
+
+export interface StreamChunk {
+  packetId: number;
+  timestamp: string;
+  relSec: number;
+  direction: 'c2s' | 's2c' | string;
+  protocol: string;
+  summary: string;
+  text: string;
+  hex: string;
+  size: number;
+}
+
+export interface SessionDetail extends SessionInfo {
+  events: TimelineEvent[];
+  chunks: StreamChunk[];
+}
+
+export interface SearchSpan {
+  offset: number;
+  length: number;
+}
+
+export interface SearchHit {
+  packetId: number;
+  sessionId?: number;
+  sessionColor?: string;
+  protocol: string;
+  srcIp: string;
+  dstIp: string;
+  info: string;
+  marked?: boolean;
+  markNote?: string;
+  location: string;
+  matchCount: number;
+  snippet: string;
+  spans?: SearchSpan[];
+}
+
+export interface EngineStatus {
+  sourceName: string;
+  sourceKind: 'empty' | 'file' | 'live' | 'stdin' | string;
+  packetCount: number;
+  sessionCount: number;
+  markedCount: number;
+  markedIds?: number[];
+  totalBytes: number;
+  live: {
+    running: boolean;
+    interface?: string;
+    bpf?: string;
+    backend?: string;
+    lastError?: string;
+  };
+  tshark: {
+    available: boolean;
+    path?: string;
+    version?: string;
+  };
+}
+
+export interface InterfaceInfo {
+  name: string;
+  addresses?: string[];
+  flags: string;
+  up: boolean;
+  loopback: boolean;
+}
+
+export interface AnalyticsData {
+  totalPackets: number;
+  totalBytes: number;
+  totalSessions: number;
+  durationSec: number;
+  protocols: { name: string; count: number; bytes?: number }[];
+  sessionStates: { name: string; count: number }[];
+  anomalies: { name: string; count: number }[];
+  topTalkers: { ip: string; packets: number; bytes: number }[];
+  timeline: { relSec: number; packets: number; bytes: number; anomalies: number }[];
+}
+
+export type ActiveTab = 'packets' | 'sessions' | 'search' | 'analytics';
+
+export type SearchMode = 'text' | 'regex' | 'hex';
+
+export interface SearchHistoryItem {
+  query: string;
+  mode: SearchMode;
+  caseSensitive: boolean;
+  scope: 'all' | 'payload';
+  timestamp: number;
+}
+
+export interface SearchState {
+  query: string;
+  mode: SearchMode;
+  caseSensitive: boolean;
+  scope: 'all' | 'payload';
+  hits: SearchHit[];
+  searchedQuery: string;
+  searchedMode: SearchMode;
+  loading: boolean;
+  error: string;
+}

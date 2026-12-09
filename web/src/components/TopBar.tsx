@@ -1,0 +1,480 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  FileX2,
+  FolderOpen,
+  GitBranch,
+  Layers,
+  Moon,
+  Play,
+  Radio,
+  RotateCcw,
+  Save,
+  Search,
+  Square,
+  Sun,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { api, defaultSaveFilename, formatBytes } from '../api';
+import type { ActiveTab, EngineStatus, InterfaceInfo } from '../types';
+
+interface TopBarProps {
+  status: EngineStatus | null;
+  activeTab: ActiveTab;
+  onTabChange: (tab: ActiveTab) => void;
+  onRefresh: () => void;
+  onUploadFile: (file: File) => void;
+  onNotify: (msg: string) => void;
+  filterExpr: string;
+  sessionFilter: number | null;
+  liveModalSignal: number;
+  filePickerSignal: number;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
+}
+
+export const TopBar: React.FC<TopBarProps> = ({
+  status,
+  activeTab,
+  onTabChange,
+  onRefresh,
+  onUploadFile,
+  onNotify,
+  filterExpr,
+  sessionFilter,
+  liveModalSignal,
+  filePickerSignal,
+  theme,
+  onToggleTheme,
+}) => {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const saveMenuRef = useRef<HTMLDivElement>(null);
+  const [showSaveMenu, setShowSaveMenu] = useState(false);
+  const [showLiveModal, setShowLiveModal] = useState(false);
+  const [ifaces, setIfaces] = useState<InterfaceInfo[]>([]);
+  const [selectedIface, setSelectedIface] = useState('');
+  const [bpf, setBpf] = useState('');
+  const [resetBeforeLive, setResetBeforeLive] = useState(true);
+  const [liveErr, setLiveErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const openLiveModal = async () => {
+    setLiveErr('');
+    setShowLiveModal(true);
+    try {
+      const list = await api.getInterfaces();
+      setIfaces(list);
+      const preferred =
+        list.find((i) => i.up && !i.loopback && (i.addresses?.length ?? 0) > 0) ||
+        list.find((i) => i.up) ||
+        list[0];
+      if (preferred && !selectedIface) {
+        setSelectedIface(preferred.name);
+      }
+    } catch (e) {
+      setLiveErr(e instanceof Error ? e.message : '인터페이스 조회 실패');
+    }
+  };
+
+  useEffect(() => {
+    if (liveModalSignal > 0) {
+      openLiveModal();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveModalSignal]);
+
+  useEffect(() => {
+    if (filePickerSignal > 0) {
+      fileRef.current?.click();
+    }
+  }, [filePickerSignal]);
+
+  const handleStartLive = async () => {
+    if (!selectedIface) return;
+    setBusy(true);
+    setLiveErr('');
+    try {
+      await api.startCapture(selectedIface, bpf, resetBeforeLive);
+      setShowLiveModal(false);
+      onRefresh();
+    } catch (e) {
+      setLiveErr(e instanceof Error ? e.message : '캡처 시작 실패');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStopLive = async () => {
+    await api.stopCapture();
+    onRefresh();
+  };
+
+  const isLive = Boolean(status?.live.running);
+  const isFileLoaded = !isLive && status?.sourceKind === 'file';
+  const hasPackets = (status?.packetCount ?? 0) > 0;
+  const showResetAction = isLive || isFileLoaded || hasPackets;
+
+  const handleContextClear = async () => {
+    if (isLive) {
+      await api.clear(true);
+      onNotify('실시간 캡처를 유지한 채 누적 패킷 버퍼를 비웠습니다.');
+    } else if (isFileLoaded) {
+      await api.clear(false);
+      onNotify('열려 있던 PCAP 파일을 닫았습니다.');
+    } else {
+      await api.clear(false);
+      onNotify('수집된 패킷 버퍼를 모두 비웠습니다.');
+    }
+    onRefresh();
+  };
+
+  useEffect(() => {
+    if (!showSaveMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) {
+        setShowSaveMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    return () => window.removeEventListener('mousedown', onMouseDown);
+  }, [showSaveMenu]);
+
+  const handleSavePcap = async (format: 'pcapng' | 'pcap') => {
+    setShowSaveMenu(false);
+    const filename = defaultSaveFilename('wireremora', format);
+
+    // Note: Omit `types` in showSaveFilePicker because Chromium/macOS NSSavePanel
+    // duplicates custom extensions (e.g. .pcapng.pcapng) when `types` is specified.
+    const savePicker = (
+      window as Window & {
+        showSaveFilePicker?: (opts: {
+          suggestedName?: string;
+        }) => Promise<{
+          createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
+          name?: string;
+        }>;
+      }
+    ).showSaveFilePicker;
+
+    if (savePicker) {
+      try {
+        const handle = await savePicker({ suggestedName: filename });
+        const chosenName = handle.name || filename;
+        const lower = chosenName.toLowerCase();
+        const actualFmt: 'pcapng' | 'pcap' = lower.endsWith('.pcap')
+          ? 'pcap'
+          : lower.endsWith('.pcapng')
+            ? 'pcapng'
+            : format;
+        const url = api.exportUrl(filterExpr, sessionFilter, chosenName, actualFmt);
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        onNotify(`${chosenName} 저장 완료 (${actualFmt === 'pcapng' ? 'PCAPNG · 마커/메모 포함' : 'PCAP 클래식'})`);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return;
+        onNotify(`저장 실패: ${e instanceof Error ? e.message : '알 수 없는 오류'}`);
+      }
+      return;
+    }
+
+    // Fallback for browsers without File System Access API (Safari / Firefox)
+    const url = api.exportUrl(filterExpr, sessionFilter, filename, format);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-logo" title="WireRemora">
+            <Activity size={17} />
+          </div>
+          <div>
+            <div className="brand-title">
+              WireRemora
+              {isLive && (
+                <span className="badge badge-red" style={{ marginLeft: 4 }}>
+                  <span className="live-dot" /> LIVE {status?.live.interface}
+                </span>
+              )}
+            </div>
+            <div className="brand-sub" title={status?.sourceName || ''}>
+              {status ? `${status.sourceName} · ${formatBytes(status.totalBytes)}` : 'Connecting...'}
+            </div>
+          </div>
+        </div>
+
+        <nav className="nav-tabs" aria-label="Main views">
+          <button
+            className={`nav-tab ${activeTab === 'packets' ? 'active' : ''}`}
+            onClick={() => onTabChange('packets')}
+          >
+            <Layers size={14} />
+            패킷 분석
+            <span className="nav-count">{status?.packetCount ?? 0}</span>
+          </button>
+          <button
+            className={`nav-tab ${activeTab === 'sessions' ? 'active' : ''}`}
+            onClick={() => onTabChange('sessions')}
+          >
+            <GitBranch size={14} />
+            세션 · 흐름도
+            <span className="nav-count">{status?.sessionCount ?? 0}</span>
+          </button>
+          <button
+            className={`nav-tab ${activeTab === 'search' ? 'active' : ''}`}
+            onClick={() => onTabChange('search')}
+          >
+            <Search size={14} />
+            메시지 검색
+          </button>
+          <button
+            className={`nav-tab ${activeTab === 'analytics' ? 'active' : ''}`}
+            onClick={() => onTabChange('analytics')}
+          >
+            <BarChart3 size={14} />
+            통계 · I/O
+          </button>
+        </nav>
+
+        <div className="topbar-actions">
+          {isLive ? (
+            <button
+              className="btn btn-icon btn-danger"
+              onClick={handleStopLive}
+              title="실시간 캡처 중지"
+              aria-label="실시간 캡처 중지"
+            >
+              <Square size={14} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              className="btn btn-icon btn-primary"
+              onClick={openLiveModal}
+              title="실시간 캡처 시작"
+              aria-label="실시간 캡처 시작"
+            >
+              <Radio size={15} />
+            </button>
+          )}
+
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".pcap,.pcapng,.cap"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onUploadFile(f);
+              e.target.value = '';
+            }}
+          />
+          <button
+            className="btn btn-icon"
+            onClick={() => fileRef.current?.click()}
+            title="PCAP / PCAPNG 파일 열기"
+            aria-label="PCAP 파일 열기"
+          >
+            <FolderOpen size={15} />
+          </button>
+
+          {hasPackets && (
+            <div ref={saveMenuRef} style={{ position: 'relative' }}>
+              <button
+                className="btn btn-icon"
+                onClick={() => setShowSaveMenu((v) => !v)}
+                title="현재 필터링된 패킷 저장 (.pcapng / .pcap)"
+                aria-label="저장"
+              >
+                <Save size={15} />
+              </button>
+              {showSaveMenu && (
+                <div
+                  className="dropdown-panel"
+                  style={{ left: 'auto', right: 0, width: 245, padding: 6 }}
+                >
+                  <div className="dropdown-section-header">저장 포맷 선택</div>
+                  <div
+                    className="dropdown-item"
+                    onClick={() => handleSavePcap('pcapng')}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span className="dropdown-item-code">.pcapng (권장)</span>
+                      <span className="dropdown-item-desc">마커 · 메모 보존 (Wireshark 호환)</span>
+                    </div>
+                  </div>
+                  <div
+                    className="dropdown-item"
+                    onClick={() => handleSavePcap('pcap')}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span className="dropdown-item-code">.pcap (클래식)</span>
+                      <span className="dropdown-item-desc">원본 패킷만 저장 (범용 호환)</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {showResetAction && (
+            <button
+              className="btn btn-icon"
+              onClick={handleContextClear}
+              title={
+                isLive
+                  ? '버퍼 비우기 — 실시간 캡처를 유지한 채 화면의 누적 패킷만 비웁니다'
+                  : isFileLoaded
+                    ? '파일 닫기 — 열려 있는 PCAP 파일을 닫고 작업 공간을 비웁니다 (원본 파일은 삭제되지 않습니다)'
+                    : '캡처 비우기 — 메모리에 수집된 패킷과 세션 기록을 모두 비웁니다'
+              }
+              aria-label={isLive ? '버퍼 비우기' : isFileLoaded ? '파일 닫기' : '캡처 비우기'}
+            >
+              {isLive ? (
+                <RotateCcw size={15} />
+              ) : isFileLoaded ? (
+                <FileX2 size={15} />
+              ) : (
+                <Trash2 size={15} />
+              )}
+            </button>
+          )}
+
+          <button
+            className="btn btn-icon"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
+            aria-label={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+        </div>
+      </header>
+
+      {showLiveModal && (
+        <div className="modal-backdrop" onClick={() => setShowLiveModal(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                <Radio size={16} color="#38bdf8" />
+                실시간 네트워크 패킷 캡처
+              </div>
+              <button className="btn btn-xs" onClick={() => setShowLiveModal(false)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>네트워크 인터페이스 선택</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 210, overflowY: 'auto' }}>
+                  {ifaces.map((ifc) => (
+                    <label
+                      key={ifc.name}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 10px',
+                        borderRadius: 7,
+                        cursor: 'pointer',
+                        border: `1px solid ${selectedIface === ifc.name ? 'var(--accent)' : 'var(--border)'}`,
+                        background: selectedIface === ifc.name ? 'var(--accent-dim)' : 'var(--bg-0)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          type="radio"
+                          name="iface"
+                          checked={selectedIface === ifc.name}
+                          onChange={() => setSelectedIface(ifc.name)}
+                        />
+                        <span className="mono" style={{ fontWeight: 600 }}>
+                          {ifc.name}
+                        </span>
+                        {ifc.up && <span className="badge badge-emerald">UP</span>}
+                        {ifc.loopback && <span className="badge badge-slate">LOOPBACK</span>}
+                      </div>
+                      <span className="mono" style={{ fontSize: 11, color: 'var(--text-2)' }}>
+                        {(ifc.addresses || []).slice(0, 2).join(', ') || 'No IP'}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>
+                  BPF 캡처 필터 (선택사항)
+                </div>
+                <input
+                  className="filter-input"
+                  style={{
+                    width: '100%',
+                    background: 'var(--bg-0)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 7,
+                    padding: '7px 10px',
+                  }}
+                  value={bpf}
+                  onChange={(e) => setBpf(e.target.value)}
+                  placeholder="예: tcp port 80 or 443, host 192.168.1.1, udp port 53"
+                />
+                <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  {['tcp port 80 or tcp port 443', 'udp port 53', 'icmp', 'not port 22'].map((preset) => (
+                    <button key={preset} className="chip" onClick={() => setBpf(preset)}>
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-1)' }}>
+                <input
+                  type="checkbox"
+                  checked={resetBeforeLive}
+                  onChange={(e) => setResetBeforeLive(e.target.checked)}
+                />
+                캡처 시작 시 기존 패킷 목록 초기화
+              </label>
+
+              {status?.live.lastError && !liveErr && (
+                <div style={{ fontSize: 12, color: 'var(--rose)', background: 'rgba(244,63,94,0.1)', padding: 10, borderRadius: 6 }}>
+                  최근 캡처 오류: {status.live.lastError}
+                </div>
+              )}
+              {liveErr && (
+                <div style={{ fontSize: 12, color: 'var(--rose)', background: 'rgba(244,63,94,0.1)', padding: 10, borderRadius: 6 }}>
+                  {liveErr}
+                  <div style={{ color: 'var(--text-2)', marginTop: 4 }}>
+                    macOS에서는 Wireshark ChmodBPF 권한이 없거나 root 권한이 필요한 경우 <code>sudo wireremora -i {selectedIface || 'en0'}</code>로 실행할 수 있습니다.
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button className="btn" onClick={() => setShowLiveModal(false)}>
+                  취소
+                </button>
+                <button className="btn btn-primary" disabled={!selectedIface || busy} onClick={handleStartLive}>
+                  <Play size={13} fill="currentColor" />
+                  캡처 시작
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
