@@ -82,7 +82,7 @@ type Session struct {
 	RetransCount  int       `json:"retransCount"`
 	AnomalyCount  int       `json:"anomalyCount"`
 	Anomalies     []string  `json:"anomalies,omitempty"`
-	PacketIDs     []int     `json:"packetIds"`
+	PacketIDs     []int     `json:"-"`
 
 	// Internal TCP & pairing state
 	cBaseSeq     uint32
@@ -99,15 +99,18 @@ type Session struct {
 	lastReqPkt   *dissect.Packet
 	dnsQueries   map[uint16]*dissect.Packet
 	anomalySet   map[string]bool
-	chunks       []StreamChunk
-	events       []TimelineEvent
+	payloadPkts  int
 }
 
-// SessionDetail includes the session metadata plus its sequence timeline and stream chunks.
+// SessionDetail includes session metadata plus lazily built, paginated timeline events and stream chunks.
 type SessionDetail struct {
 	*Session
-	Events []TimelineEvent `json:"events"`
-	Chunks []StreamChunk   `json:"chunks"`
+	TotalEvents int             `json:"totalEvents"`
+	EventOffset int             `json:"eventOffset"`
+	Events      []TimelineEvent `json:"events"`
+	TotalChunks int             `json:"totalChunks"`
+	ChunkOffset int             `json:"chunkOffset"`
+	Chunks      []StreamChunk   `json:"chunks"`
 }
 
 // Tracker maintains all active and completed sessions for a capture.
@@ -188,11 +191,6 @@ func (t *Tracker) Track(p *dissect.Packet) *Session {
 	dir := "c2s"
 	if p.SrcIP == s.ServerIP && p.SrcPort == s.ServerPort && (p.SrcIP != s.ClientIP || p.SrcPort != s.ClientPort) {
 		dir = "s2c"
-	}
-
-	var sessionDeltaMs float64
-	if !s.EndTime.IsZero() && s.PacketCount > 0 {
-		sessionDeltaMs = float64(p.Timestamp.Sub(s.EndTime).Microseconds()) / 1000.0
 	}
 
 	s.EndTime = p.Timestamp
@@ -295,52 +293,13 @@ func (t *Tracker) Track(p *dissect.Packet) *Session {
 		}
 	}
 
-	// Append Follow-Stream payload chunk (skip duplicate retransmissions in reassembled stream)
-	if p.PayloadLen > 0 && p.PayloadOffset >= 0 && p.PayloadOffset+p.PayloadLen <= len(p.Raw) {
+	// Count non-retransmission payload packets for Follow Stream badge (chunks are built lazily on demand)
+	if p.PayloadLen > 0 {
 		isRetrans := p.TCP != nil && p.TCP.IsRetrans
 		if !isRetrans {
-			rawPayload := make([]byte, p.PayloadLen)
-			copy(rawPayload, p.Raw[p.PayloadOffset:p.PayloadOffset+p.PayloadLen])
-			text := p.PayloadText
-			if text == "" {
-				text = printableASCII(rawPayload)
-			}
-			s.chunks = append(s.chunks, StreamChunk{
-				PacketID:  p.ID,
-				Timestamp: p.Timestamp,
-				RelSec:    p.RelTimeSec,
-				Direction: dir,
-				Protocol:  p.Protocol,
-				Summary:   p.Info,
-				Data:      rawPayload,
-				Text:      text,
-				Hex:       formatCompactHex(rawPayload, 2048),
-				Size:      len(rawPayload),
-			})
+			s.payloadPkts++
 		}
 	}
-
-	// Append timeline event
-	var tcpFlags string
-	if p.TCP != nil {
-		tcpFlags = p.TCP.FlagStr
-	}
-	s.events = append(s.events, TimelineEvent{
-		PacketID:         p.ID,
-		Timestamp:        p.Timestamp,
-		RelTimeSec:       p.RelTimeSec,
-		SessionElapsedMs: s.DurationMs,
-		DeltaMs:          sessionDeltaMs,
-		Direction:        dir,
-		Protocol:         p.Protocol,
-		Phase:            p.SessionPhase,
-		TCPFlags:         tcpFlags,
-		Length:           p.OriginalLen,
-		PayloadLen:       p.PayloadLen,
-		Info:             p.Info,
-		Anomalies:        p.Anomalies,
-		RelatedPacket:    p.RelatedPacket,
-	})
 
 	return s
 }
@@ -480,16 +439,134 @@ func (t *Tracker) Sessions() []*Session {
 	return out
 }
 
-// GetSession returns full details (metadata + timeline + follow-stream chunks) for a session ID.
+// BuildDetail lazily constructs paginated timeline events and Follow-Stream chunks
+// from the session's PacketIDs without keeping duplicate copies in RAM.
+func BuildDetail(
+	s *Session,
+	packets []*dissect.Packet,
+	readRaw func(id int) []byte,
+	eventOffset, eventLimit, chunkOffset, chunkLimit int,
+) *SessionDetail {
+	if s == nil {
+		return nil
+	}
+	if eventOffset < 0 {
+		eventOffset = 0
+	}
+	if eventLimit <= 0 {
+		eventLimit = 500
+	}
+	if chunkOffset < 0 {
+		chunkOffset = 0
+	}
+	if chunkLimit <= 0 {
+		chunkLimit = 200
+	}
+
+	totalEvents := len(s.PacketIDs)
+	endEv := min(totalEvents, eventOffset+eventLimit)
+	var events []TimelineEvent
+	if eventOffset < totalEvents {
+		events = make([]TimelineEvent, 0, endEv-eventOffset)
+		var prevTS time.Time
+		if eventOffset > 0 {
+			prevPID := s.PacketIDs[eventOffset-1]
+			if prevPID >= 1 && prevPID <= len(packets) {
+				prevTS = packets[prevPID-1].Timestamp
+			}
+		}
+		for i := eventOffset; i < endEv; i++ {
+			pid := s.PacketIDs[i]
+			if pid < 1 || pid > len(packets) {
+				continue
+			}
+			p := packets[pid-1]
+			var deltaMs float64
+			if !prevTS.IsZero() {
+				deltaMs = float64(p.Timestamp.Sub(prevTS).Microseconds()) / 1000.0
+			}
+			prevTS = p.Timestamp
+			elapsedMs := float64(p.Timestamp.Sub(s.StartTime).Microseconds()) / 1000.0
+			var tcpFlags string
+			if p.TCP != nil {
+				tcpFlags = p.TCP.FlagStr
+			}
+			events = append(events, TimelineEvent{
+				PacketID:         p.ID,
+				Timestamp:        p.Timestamp,
+				RelTimeSec:       p.RelTimeSec,
+				SessionElapsedMs: elapsedMs,
+				DeltaMs:          deltaMs,
+				Direction:        p.Direction,
+				Protocol:         p.Protocol,
+				Phase:            p.SessionPhase,
+				TCPFlags:         tcpFlags,
+				Length:           p.OriginalLen,
+				PayloadLen:       p.PayloadLen,
+				Info:             p.Info,
+				Anomalies:        p.Anomalies,
+				RelatedPacket:    p.RelatedPacket,
+				Marked:           p.Marked,
+				MarkNote:         p.MarkNote,
+			})
+		}
+	}
+
+	var chunks []StreamChunk
+	totalChunks := 0
+	for _, pid := range s.PacketIDs {
+		if pid < 1 || pid > len(packets) {
+			continue
+		}
+		p := packets[pid-1]
+		if p.PayloadLen <= 0 || (p.TCP != nil && p.TCP.IsRetrans) {
+			continue
+		}
+		if totalChunks >= chunkOffset && len(chunks) < chunkLimit {
+			raw := p.Raw
+			if raw == nil && readRaw != nil {
+				raw = readRaw(p.ID)
+			}
+			if p.PayloadOffset >= 0 && p.PayloadOffset+p.PayloadLen <= len(raw) {
+				rawPayload := raw[p.PayloadOffset : p.PayloadOffset+p.PayloadLen]
+				text := printableUTF8OrASCII(rawPayload, 16384)
+				chunks = append(chunks, StreamChunk{
+					PacketID:  p.ID,
+					Timestamp: p.Timestamp,
+					RelSec:    p.RelTimeSec,
+					Direction: p.Direction,
+					Protocol:  p.Protocol,
+					Summary:   p.Info,
+					Text:      text,
+					Hex:       formatCompactHex(rawPayload, 2048),
+					Size:      len(rawPayload),
+				})
+			}
+		}
+		totalChunks++
+	}
+
+	return &SessionDetail{
+		Session:     s,
+		TotalEvents: totalEvents,
+		EventOffset: eventOffset,
+		Events:      events,
+		TotalChunks: totalChunks,
+		ChunkOffset: chunkOffset,
+		Chunks:      chunks,
+	}
+}
+
+// GetSession returns a lightweight SessionDetail (use BuildDetail for lazy events & chunks).
 func (t *Tracker) GetSession(id int) *SessionDetail {
 	s, ok := t.byID[id]
 	if !ok {
 		return nil
 	}
 	return &SessionDetail{
-		Session: s,
-		Events:  s.events,
-		Chunks:  s.chunks,
+		Session:     s,
+		TotalEvents: len(s.PacketIDs),
+		TotalChunks: s.payloadPkts,
 	}
 }
 
@@ -560,11 +637,33 @@ func seqGreaterThan(a, b uint32) bool {
 	return int32(a-b) > 0
 }
 
-func printableASCII(b []byte) string {
-	limit := min(len(b), 4096)
-	out := make([]byte, limit)
-	for i := 0; i < limit; i++ {
-		c := b[i]
+func printableUTF8OrASCII(b []byte, limit int) string {
+	if len(b) > limit {
+		b = b[:limit]
+	}
+	// Check printable ratio
+	printable := 0
+	for _, c := range b {
+		if (c >= 32 && c < 127) || c == '\n' || c == '\r' || c == '\t' || c >= 0x80 {
+			printable++
+		}
+	}
+	if len(b) > 0 && float64(printable)/float64(len(b)) >= 0.72 {
+		out := make([]byte, 0, len(b))
+		for _, c := range b {
+			if c == 0 {
+				continue
+			}
+			if c < 32 && c != '\n' && c != '\r' && c != '\t' {
+				out = append(out, '.')
+			} else {
+				out = append(out, c)
+			}
+		}
+		return string(out)
+	}
+	out := make([]byte, len(b))
+	for i, c := range b {
 		if (c >= 32 && c < 127) || c == '\n' || c == '\r' || c == '\t' {
 			out[i] = c
 		} else {

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { api, formatBytes, formatMs, phaseBadgeClass, protocolColor, stateBadgeClass } from '../api';
 import { useI18n } from '../i18n';
-import type { SessionDetail, SessionInfo } from '../types';
+import type { SessionDetail, SessionInfo, TimelineEvent } from '../types';
 
 interface SessionsViewProps {
   sessions: SessionInfo[];
@@ -23,6 +23,12 @@ interface SessionsViewProps {
   onFilterBySession: (sessionId: number) => void;
   onOpenFollowStream: (sessionId: number) => void;
 }
+
+const SESSION_CARD_HEIGHT = 104;
+const SESSION_OVERSCAN = 8;
+const EVENT_PAGE_SIZE = 500;
+const FLOW_ROW_HEIGHT = 82;
+const FLOW_OVERSCAN = 10;
 
 export const SessionsView: React.FC<SessionsViewProps> = ({
   sessions,
@@ -34,60 +40,162 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
 }) => {
   const { t } = useI18n();
   const [detail, setDetail] = useState<SessionDetail | null>(null);
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [stateFilter, setStateFilter] = useState('');
   const [onlyAnomaly, setOnlyAnomaly] = useState(false);
   const [query, setQuery] = useState('');
+
+  // Left session list virtualization state
   const listRef = useRef<HTMLDivElement>(null);
   const hasScrolledInitialRef = useRef(false);
+  const [listScrollTop, setListScrollTop] = useState(0);
+  const [listViewportH, setListViewportH] = useState(600);
+
+  // Right flow timeline virtualization state
+  const flowRef = useRef<HTMLDivElement>(null);
+  const [flowScrollTop, setFlowScrollTop] = useState(0);
+  const [flowViewportH, setFlowViewportH] = useState(600);
 
   const openSessionInNewTab = (sessionId: number) => {
     const url = `${window.location.origin}${window.location.pathname}#sessions/${sessionId}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const filtered = sessions.filter((s) => {
-    if (stateFilter && s.state !== stateFilter) return false;
-    if (onlyAnomaly && s.anomalyCount === 0) return false;
-    if (query.trim()) {
-      const q = query.toLowerCase();
-      const hay = `${s.id} ${s.clientIp}:${s.clientPort} ${s.serverIp}:${s.serverPort} ${s.hostName || ''} ${s.protocol} ${s.state}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return sessions.filter((s) => {
+      if (stateFilter && s.state !== stateFilter) return false;
+      if (onlyAnomaly && s.anomalyCount === 0) return false;
+      if (q) {
+        const hay = `${s.id} ${s.clientIp}:${s.clientPort} ${s.serverIp}:${s.serverPort} ${s.hostName || ''} ${s.protocol} ${s.state}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [sessions, stateFilter, onlyAnomaly, query]);
 
   const activeId = selectedSessionId ?? filtered[0]?.id ?? null;
+  const activeSession = useMemo(
+    () => (activeId != null ? sessions.find((s) => s.id === activeId) ?? null : null),
+    [sessions, activeId],
+  );
+  const activePacketCount = activeSession?.packetCount ?? 0;
+
+  // Observe left session list viewport size
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const update = () => setListViewportH(el.clientHeight || 600);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sessions.length > 0]);
+
+  // Observe right flow canvas viewport size
+  useEffect(() => {
+    const el = flowRef.current;
+    if (!el) return;
+    const update = () => setFlowViewportH(el.clientHeight || 600);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [detail?.id]);
 
   // Scroll the deep-linked session card into view once when opening a session in a new tab
   useEffect(() => {
-    if (hasScrolledInitialRef.current || !selectedSessionId || sessions.length === 0) return;
+    if (hasScrolledInitialRef.current || !selectedSessionId || filtered.length === 0) return;
     const listEl = listRef.current;
     if (!listEl) return;
-    const card = listEl.querySelector<HTMLDivElement>(`[data-session-id="${selectedSessionId}"]`);
-    if (card) {
+    const idx = filtered.findIndex((s) => s.id === selectedSessionId);
+    if (idx >= 0) {
       hasScrolledInitialRef.current = true;
-      card.scrollIntoView({ block: 'center', behavior: 'auto' });
+      const targetTop = Math.max(0, idx * SESSION_CARD_HEIGHT - listEl.clientHeight / 2 + SESSION_CARD_HEIGHT / 2);
+      listEl.scrollTop = targetTop;
+      setListScrollTop(targetTop);
     }
-  }, [selectedSessionId, sessions.length]);
+  }, [selectedSessionId, filtered]);
+
+  // Reset flow scroll when switching to a different session
+  const lastFetchedIdRef = useRef<number | null>(null);
+  const loadedEventCountRef = useRef(0);
 
   useEffect(() => {
     if (!activeId) {
       setDetail(null);
+      setEvents([]);
+      lastFetchedIdRef.current = null;
+      loadedEventCountRef.current = 0;
       return;
+    }
+    const switching = lastFetchedIdRef.current !== activeId;
+    const fetchLimit = switching ? EVENT_PAGE_SIZE : Math.max(EVENT_PAGE_SIZE, loadedEventCountRef.current);
+    if (switching && flowRef.current) {
+      flowRef.current.scrollTop = 0;
+      setFlowScrollTop(0);
     }
     let cancelled = false;
     api
-      .getSessionDetail(activeId)
+      .getSessionDetail(activeId, { eventOffset: 0, eventLimit: fetchLimit, chunkLimit: 1 })
       .then((d) => {
-        if (!cancelled) setDetail(d);
+        if (cancelled) return;
+        lastFetchedIdRef.current = activeId;
+        setDetail(d);
+        const evs = d.events || [];
+        setEvents(evs);
+        loadedEventCountRef.current = evs.length;
       })
       .catch(() => {
-        if (!cancelled) setDetail(null);
+        if (!cancelled) {
+          setDetail(null);
+          setEvents([]);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [activeId, sessions]);
+  }, [activeId, activePacketCount]);
+
+  const handleLoadMoreEvents = useCallback(async () => {
+    if (!activeId || !detail || loadingMore) return;
+    if (events.length >= detail.totalEvents) return;
+    setLoadingMore(true);
+    try {
+      const next = await api.getSessionDetail(activeId, {
+        eventOffset: events.length,
+        eventLimit: EVENT_PAGE_SIZE,
+        chunkLimit: 1,
+      });
+      setDetail(next);
+      setEvents((prev) => {
+        const merged = [...prev, ...(next.events || [])];
+        loadedEventCountRef.current = merged.length;
+        return merged;
+      });
+    } catch {
+      // ignore
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [activeId, detail, loadingMore, events.length]);
+
+  const handleListScroll = useCallback(() => {
+    if (listRef.current) {
+      setListScrollTop(listRef.current.scrollTop);
+    }
+  }, []);
+
+  const handleFlowScroll = useCallback(() => {
+    if (flowRef.current) {
+      setFlowScrollTop(flowRef.current.scrollTop);
+    }
+  }, []);
+
+  const states = useMemo(() => Array.from(new Set(sessions.map((s) => s.state))), [sessions]);
 
   if (sessions.length === 0) {
     return (
@@ -99,16 +207,34 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
     );
   }
 
-  const states = Array.from(new Set(sessions.map((s) => s.state)));
+  // Left virtual window
+  const listStartIdx = Math.max(0, Math.floor(listScrollTop / SESSION_CARD_HEIGHT) - SESSION_OVERSCAN);
+  const listVisibleCount = Math.ceil(listViewportH / SESSION_CARD_HEIGHT) + SESSION_OVERSCAN * 2;
+  const listEndIdx = Math.min(filtered.length, listStartIdx + listVisibleCount);
+  const listTopSpacer = listStartIdx * SESSION_CARD_HEIGHT;
+  const listBottomSpacer = Math.max(0, (filtered.length - listEndIdx) * SESSION_CARD_HEIGHT);
+  const visibleSessions = filtered.slice(listStartIdx, listEndIdx);
+
+  // Right flow virtual window (account for ~84px sticky swimlane header)
+  const flowEffectiveScroll = Math.max(0, flowScrollTop - 84);
+  const flowStartIdx = Math.max(0, Math.floor(flowEffectiveScroll / FLOW_ROW_HEIGHT) - FLOW_OVERSCAN);
+  const flowVisibleCount = Math.ceil(flowViewportH / FLOW_ROW_HEIGHT) + FLOW_OVERSCAN * 2;
+  const flowEndIdx = Math.min(events.length, flowStartIdx + flowVisibleCount);
+  const flowTopSpacer = flowStartIdx * FLOW_ROW_HEIGHT;
+  const flowBottomSpacer = Math.max(0, (events.length - flowEndIdx) * FLOW_ROW_HEIGHT);
+  const visibleEvents = events.slice(flowStartIdx, flowEndIdx);
+
+  const totalEvents = detail?.totalEvents ?? events.length;
+  const remainingEvents = Math.max(0, totalEvents - events.length);
 
   return (
     <div className="sessions-workspace">
-      {/* Left: Connection / Session List */}
+      {/* Left: Virtualized Connection / Session List */}
       <div className="session-list-col">
         <div className="pane-header" style={{ height: 'auto', padding: '10px 12px', flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="pane-title">
-              <GitBranch size={13} /> {t('sessions.listTitle', { count: filtered.length })}
+              <GitBranch size={13} /> {t('sessions.listTitle', { count: filtered.length.toLocaleString() })}
             </span>
             <button
               className={`chip chip-danger ${onlyAnomaly ? 'active' : ''}`}
@@ -145,8 +271,9 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
           </div>
         </div>
 
-        <div style={{ flex: 1, overflow: 'auto' }} ref={listRef}>
-          {filtered.map((s) => {
+        <div style={{ flex: 1, overflow: 'auto' }} ref={listRef} onScroll={handleListScroll}>
+          {listTopSpacer > 0 && <div style={{ height: listTopSpacer }} />}
+          {visibleSessions.map((s) => {
             const isSel = s.id === activeId;
             const pCol = protocolColor(s.protocol);
             const c2sPct = s.bytesTotal > 0 ? Math.round((s.bytesC2S / s.bytesTotal) * 100) : 50;
@@ -154,12 +281,12 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
               <div
                 key={s.id}
                 data-session-id={s.id}
-                className={`session-card ${isSel ? 'selected' : ''}`}
-                style={{ borderLeftColor: s.color }}
+                className={`session-card session-card-fixed ${isSel ? 'selected' : ''}`}
+                style={{ borderLeftColor: s.color, height: SESSION_CARD_HEIGHT }}
                 onClick={() => onSelectSession(s.id)}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                     <span className="mono" style={{ fontWeight: 700, color: s.color }}>
                       #S{s.id}
                     </span>
@@ -168,9 +295,9 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                     </span>
                     <span className={`badge ${stateBadgeClass(s.state)}`}>{s.state}</span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                     <div className="mono" style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                      {s.packetCount} pkts · {formatBytes(s.bytesTotal)}
+                      {s.packetCount.toLocaleString()} pkts · {formatBytes(s.bytesTotal)}
                     </div>
                     <button
                       className="btn btn-xs"
@@ -186,20 +313,38 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="mono" style={{ fontSize: 11.5, marginTop: 6, color: 'var(--text-0)' }}>
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: 11.5,
+                    color: 'var(--text-0)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={`${s.clientIp}${s.clientPort ? `:${s.clientPort}` : ''} ↔ ${s.serverIp}${s.serverPort ? `:${s.serverPort}` : ''}`}
+                >
                   {s.clientIp}
                   {s.clientPort ? `:${s.clientPort}` : ''} <span style={{ color: 'var(--text-3)' }}>↔</span> {s.serverIp}
                   {s.serverPort ? `:${s.serverPort}` : ''}
                 </div>
 
-                {s.hostName && (
-                  <div style={{ fontSize: 11.5, color: 'var(--accent)', marginTop: 3, fontFamily: 'var(--mono)' }}>
-                    {s.hostName}
-                  </div>
-                )}
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: 'var(--accent)',
+                    fontFamily: 'var(--mono)',
+                    minHeight: 15,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {s.hostName || ''}
+                </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 7, gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--text-3)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--text-3)', overflow: 'hidden' }}>
                     <span>
                       <Clock size={10} style={{ display: 'inline', marginRight: 3 }} />
                       {formatMs(s.durationMs)}
@@ -225,6 +370,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                       borderRadius: 99,
                       background: '#34d39955',
                       overflow: 'hidden',
+                      flexShrink: 0,
                     }}
                     title={`Client→Server ${formatBytes(s.bytesC2S)} / Server→Client ${formatBytes(s.bytesS2C)}`}
                   >
@@ -234,6 +380,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
               </div>
             );
           })}
+          {listBottomSpacer > 0 && <div style={{ height: listBottomSpacer }} />}
         </div>
       </div>
 
@@ -242,23 +389,23 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
         {detail ? (
           <>
             <div className="pane-header" style={{ height: 46, padding: '0 16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                 <span className="mono" style={{ fontWeight: 700, fontSize: 14, color: detail.color }}>
                   Session #S{detail.id}
                 </span>
                 <span className={`badge ${stateBadgeClass(detail.state)}`}>{detail.state}</span>
                 {detail.hostName && (
-                  <span className="mono" style={{ fontSize: 12, color: 'var(--text-1)' }}>
+                  <span className="mono" style={{ fontSize: 12, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {detail.hostName}
                   </span>
                 )}
-                <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-3)' }}>
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-3)', flexShrink: 0 }}>
                   Duration {formatMs(detail.durationMs)}
                   {detail.handshakeMs ? ` · Handshake ${formatMs(detail.handshakeMs)}` : ''}
                 </span>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
                 <button
                   className="btn btn-xs"
                   onClick={() => openSessionInNewTab(detail.id)}
@@ -270,12 +417,12 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                   <Filter size={12} /> {t('sessions.filterSession')}
                 </button>
                 <button className="btn btn-xs btn-primary" onClick={() => onOpenFollowStream(detail.id)}>
-                  <MessageSquareText size={12} /> {t('sessions.followStream', { count: detail.chunks?.length ?? 0 })}
+                  <MessageSquareText size={12} /> {t('sessions.followStream', { count: detail.totalChunks ?? detail.chunks?.length ?? 0 })}
                 </button>
               </div>
             </div>
 
-            <div className="flow-canvas">
+            <div className="flow-canvas" ref={flowRef} onScroll={handleFlowScroll}>
               <div className="swimlane-header">
                 <div className="endpoint-box" style={{ borderColor: '#38bdf855' }}>
                   <div className="endpoint-role" style={{ color: 'var(--accent)' }}>
@@ -288,9 +435,14 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                 </div>
 
                 <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--text-2)' }}>
-                  {t('sessions.flowTitle', { count: detail.events.length })}
+                  {t('sessions.flowTitle', { count: totalEvents.toLocaleString() })}
                   <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>
-                    {t('sessions.flowHint')}
+                    {remainingEvents > 0
+                      ? t('sessions.showingEvents', {
+                          loaded: events.length.toLocaleString(),
+                          total: totalEvents.toLocaleString(),
+                        })
+                      : t('sessions.flowHint')}
                   </div>
                 </div>
 
@@ -306,7 +458,8 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
               </div>
 
               <div>
-                {detail.events.map((ev) => {
+                {flowTopSpacer > 0 && <div style={{ height: flowTopSpacer }} />}
+                {visibleEvents.map((ev) => {
                   const isC2S = ev.direction === 'c2s';
                   const hasAnom = (ev.anomalies?.length ?? 0) > 0;
                   const lineColor = hasAnom ? '#fb7185' : isC2S ? '#38bdf8' : '#34d399';
@@ -314,7 +467,8 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                   return (
                     <div
                       key={ev.packetId}
-                      className={`flow-row ${hasAnom ? 'flow-anomaly' : ''}`}
+                      className={`flow-row flow-row-fixed ${hasAnom ? 'flow-anomaly' : ''}`}
+                      style={{ height: FLOW_ROW_HEIGHT - 6 }}
                       onClick={() => onJumpToPacket(ev.packetId)}
                     >
                       <div className="mono" style={{ fontSize: 11, color: 'var(--text-2)' }}>
@@ -327,9 +481,9 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="arrow-track">
+                      <div className="arrow-track" style={{ minWidth: 0 }}>
                         <div className="arrow-meta">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
                             <span
                               className="proto-pill"
                               style={{
@@ -401,7 +555,22 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                     </div>
                   );
                 })}
+                {flowBottomSpacer > 0 && <div style={{ height: flowBottomSpacer }} />}
               </div>
+
+              {remainingEvents > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '14px 0 24px' }}>
+                  <button
+                    className="btn"
+                    onClick={handleLoadMoreEvents}
+                    disabled={loadingMore}
+                  >
+                    {loadingMore
+                      ? t('sessions.loadingMore')
+                      : t('sessions.loadMoreEvents', { remaining: remainingEvents.toLocaleString() })}
+                  </button>
+                </div>
+              )}
             </div>
           </>
         ) : (

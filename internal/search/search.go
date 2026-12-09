@@ -49,6 +49,7 @@ type Query struct {
 	CaseSensitive bool
 	Scope         string // "all" (default), "payload", "decoded"
 	Limit         int
+	ReadRaw       func(packetID int) []byte // Optional lazy disk-backed raw loader when Packet.Raw is nil
 }
 
 // Execute runs the search across packets and returns matching Hits.
@@ -104,7 +105,15 @@ func Execute(packets []*dissect.Packet, q Query) ([]Hit, error) {
 }
 
 func matchPacket(p *dissect.Packet, q Query, pat string, re *regexp.Regexp, hexNeedle []byte) *Hit {
+	// Fast skip when searching payload only and packet carries no payload
+	if q.Scope == "payload" && p.PayloadLen <= 0 {
+		return nil
+	}
+
 	raw := p.Raw
+	if raw == nil && q.ReadRaw != nil {
+		raw = q.ReadRaw(p.ID)
+	}
 	searchBytes := raw
 	baseOffset := 0
 	if q.Scope == "payload" && p.PayloadOffset >= 0 && p.PayloadOffset <= len(raw) {
@@ -218,25 +227,85 @@ func findAllBytes(haystack, needle []byte, baseOffset, limit int) []Span {
 	return out
 }
 
+func asciiLowerByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+// findAllBytesFold performs zero-allocation, byte-offset-preserving case-insensitive matching.
+// Unlike bytes.ToLower, it never decodes UTF-8 or expands invalid binary bytes into 3-byte U+FFFD,
+// keeping every returned Span offset strictly within haystack bounds.
 func findAllBytesFold(haystack, needle []byte, baseOffset, limit int) []Span {
-	if len(needle) == 0 || len(haystack) < len(needle) {
+	nLen := len(needle)
+	if nLen == 0 || len(haystack) < nLen || limit <= 0 {
 		return nil
 	}
-	lowHay := bytes.ToLower(haystack)
-	lowNeedle := bytes.ToLower(needle)
-	return findAllBytes(lowHay, lowNeedle, baseOffset, limit)
+	lowNeedle := make([]byte, nLen)
+	for i, b := range needle {
+		lowNeedle[i] = asciiLowerByte(b)
+	}
+	firstLow := lowNeedle[0]
+	firstUp := firstLow
+	if firstLow >= 'a' && firstLow <= 'z' {
+		firstUp = firstLow - ('a' - 'A')
+	}
+
+	var out []Span
+	maxStart := len(haystack) - nLen
+	for i := 0; i <= maxStart && len(out) < limit; i++ {
+		b0 := haystack[i]
+		if b0 != firstLow && b0 != firstUp {
+			continue
+		}
+		matched := true
+		for j := 1; j < nLen; j++ {
+			if asciiLowerByte(haystack[i+j]) != lowNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			out = append(out, Span{Offset: baseOffset + i, Length: nLen})
+			i += nLen - 1
+		}
+	}
+	return out
 }
 
 func findStringIndex(s, sub string, caseSensitive bool) int {
+	if sub == "" || len(s) < len(sub) {
+		return -1
+	}
 	if caseSensitive {
 		return strings.Index(s, sub)
 	}
-	return strings.Index(strings.ToLower(s), strings.ToLower(sub))
+	spans := findAllBytesFold([]byte(s), []byte(sub), 0, 1)
+	if len(spans) > 0 {
+		return spans[0].Offset
+	}
+	return -1
 }
 
 func textSnippet(raw []byte, off, length int) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	if off < 0 {
+		off = 0
+	}
+	if off > len(raw) {
+		off = len(raw)
+	}
+	if length < 0 {
+		length = 0
+	}
 	start := max(0, off-32)
 	end := min(len(raw), off+length+48)
+	if end < start {
+		end = start
+	}
 	out := make([]byte, 0, end-start)
 	for _, b := range raw[start:end] {
 		if b >= 32 && b < 127 {
@@ -259,8 +328,23 @@ func textSnippet(raw []byte, off, length int) string {
 }
 
 func stringSnippet(s string, idx, length int) string {
+	if len(s) == 0 {
+		return ""
+	}
+	if idx < 0 {
+		idx = 0
+	}
+	if idx > len(s) {
+		idx = len(s)
+	}
+	if length < 0 {
+		length = 0
+	}
 	start := max(0, idx-32)
 	end := min(len(s), idx+length+48)
+	if end < start {
+		end = start
+	}
 	res := strings.ReplaceAll(strings.ReplaceAll(s[start:end], "\r\n", " "), "\n", " ")
 	if start > 0 {
 		res = "…" + res
@@ -272,8 +356,23 @@ func stringSnippet(s string, idx, length int) string {
 }
 
 func hexSnippet(raw []byte, off, length int) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	if off < 0 {
+		off = 0
+	}
+	if off > len(raw) {
+		off = len(raw)
+	}
+	if length < 0 {
+		length = 0
+	}
 	start := max(0, off-4)
 	end := min(len(raw), off+length+8)
+	if end < start {
+		end = start
+	}
 	var parts []string
 	for i := start; i < end; i++ {
 		if i == off {

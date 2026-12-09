@@ -38,13 +38,33 @@ export const api = {
   clear: (keepLive = false) =>
     request<EngineStatus>(keepLive ? '/api/clear?keepLive=1' : '/api/clear', { method: 'POST' }),
 
-  uploadFile: async (file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    return request<{ loaded: number; name: string; status: EngineStatus }>('/api/upload', {
+  openLocalFile: (path: string) =>
+    request<{ loaded: number; name: string; path: string; status: EngineStatus }>('/api/open', {
       method: 'POST',
-      body: fd,
-    });
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    }),
+
+  pickLocalFile: () =>
+    request<{ path: string; cancelled: boolean; supported: boolean }>('/api/fs/pick', {
+      method: 'POST',
+    }),
+
+  locatePacket: (params: {
+    id: number;
+    filter?: string;
+    session?: number | null;
+    protocol?: string;
+    anomaly?: boolean;
+    marked?: boolean;
+  }) => {
+    const sp = new URLSearchParams({ id: String(params.id) });
+    if (params.filter) sp.set('filter', params.filter);
+    if (params.session) sp.set('session', String(params.session));
+    if (params.protocol) sp.set('protocol', params.protocol);
+    if (params.anomaly) sp.set('anomaly', '1');
+    if (params.marked) sp.set('marked', '1');
+    return request<{ packetId: number; index: number; found: boolean }>(`/api/packets/locate?${sp.toString()}`);
   },
 
   getPackets: (params: {
@@ -91,7 +111,18 @@ export const api = {
     );
   },
 
-  getSessionDetail: (id: number) => request<SessionDetail>(`/api/sessions/${id}`),
+  getSessionDetail: (
+    id: number,
+    opts?: { eventOffset?: number; eventLimit?: number; chunkOffset?: number; chunkLimit?: number },
+  ) => {
+    const sp = new URLSearchParams();
+    if (opts?.eventOffset) sp.set('eventOffset', String(opts.eventOffset));
+    if (opts?.eventLimit) sp.set('eventLimit', String(opts.eventLimit));
+    if (opts?.chunkOffset) sp.set('chunkOffset', String(opts.chunkOffset));
+    if (opts?.chunkLimit) sp.set('chunkLimit', String(opts.chunkLimit));
+    const q = sp.toString();
+    return request<SessionDetail>(q ? `/api/sessions/${id}?${q}` : `/api/sessions/${id}`);
+  },
 
   search: (params: { q: string; mode: 'text' | 'regex' | 'hex'; caseSensitive: boolean; scope: 'all' | 'payload' }) => {
     const sp = new URLSearchParams({
@@ -133,9 +164,23 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatMs(ms: number): string {
-  if (ms < 1) return `${(ms * 1000).toFixed(0)}µs`;
-  if (ms < 1000) return `${ms.toFixed(1)}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
+  if (!Number.isFinite(ms)) return '0.000ms';
+  if (Math.abs(ms) < 1000) return `${ms.toFixed(3)}ms`;
+  return `${ms.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}ms`;
+}
+
+export function formatTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso || '—';
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  const y = d.getFullYear();
+  const m = pad(d.getMonth() + 1);
+  const day = pad(d.getDate());
+  const hh = pad(d.getHours());
+  const mm = pad(d.getMinutes());
+  const ss = pad(d.getSeconds());
+  const ms = pad(d.getMilliseconds(), 3);
+  return `${y}-${m}-${day} ${hh}:${mm}:${ss}.${ms}`;
 }
 
 export function protocolColor(proto: string): string {

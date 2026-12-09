@@ -6,7 +6,7 @@ A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` an
 
 ## Features
 
-- **Live Capture & File Analysis**: Capture directly from network interfaces, open `.pcap` / `.pcapng` files (CLI arg, file picker, or drag & drop), or stream live PCAP via `stdin`
+- **Direct Local File & Stream Input**: Open multi-GB `.pcap` / `.pcapng` files directly from local disk (CLI arg or OS native file picker, with zero browser upload overhead), stream live PCAP via `stdin`, or capture live from local network interfaces
 - **Hybrid Dissection Engine**: Built-in pure-Go fast parser (Ethernet, ARP, IPv4/IPv6, ICMP, TCP, UDP, DNS, HTTP, TLS, WebSocket, SSH, Syslog) + on-demand `tshark` deep dissection
 - **Session & Flow Visualization**: Color-coded sessions, TCP lifecycle & anomaly detection (retransmissions, RST, HTTP/DNS errors), Client ↔ Server sequence timeline, Follow Stream, and pop-out session tabs
 - **Analysis Workflow Tools**: Display filter autocomplete & history, packet markers (`M`) & notes (saved in `.pcapng` comments compatible with Wireshark), full-text/regex/hex payload search with history, traffic analytics, and Light/Dark themes (English & Korean UI)

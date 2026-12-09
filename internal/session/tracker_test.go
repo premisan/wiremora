@@ -54,7 +54,7 @@ func TestFullPipelineOnDemoPackets(t *testing.T) {
 
 	// Verify session timeline elapsed time starts at 0 and increases with session packets
 	for _, s := range sessions {
-		det := tracker.GetSession(s.ID)
+		det := session.BuildDetail(s, pkts, nil, 0, 500, 0, 200)
 		if det == nil || len(det.Events) == 0 {
 			t.Fatalf("session %d missing timeline events", s.ID)
 		}

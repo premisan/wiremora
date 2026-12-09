@@ -142,7 +142,6 @@ export interface SessionInfo {
   retransCount: number;
   anomalyCount: number;
   anomalies?: string[];
-  packetIds: number[];
 }
 
 export interface TimelineEvent {
@@ -177,7 +176,11 @@ export interface StreamChunk {
 }
 
 export interface SessionDetail extends SessionInfo {
+  totalEvents: number;
+  eventOffset: number;
   events: TimelineEvent[];
+  totalChunks: number;
+  chunkOffset: number;
   chunks: StreamChunk[];
 }
 
@@ -210,6 +213,8 @@ export interface EngineStatus {
   markedCount: number;
   markedIds?: number[];
   totalBytes: number;
+  maxPackets?: number;
+  truncated?: boolean;
   live: {
     running: boolean;
     interface?: string;
@@ -241,7 +246,7 @@ export interface AnalyticsData {
   sessionStates: { name: string; count: number }[];
   anomalies: { name: string; count: number }[];
   topTalkers: { ip: string; packets: number; bytes: number }[];
-  timeline: { relSec: number; packets: number; bytes: number; anomalies: number }[];
+  timeline: { relSec: number; endRelSec?: number; timestamp?: string; packets: number; bytes: number; anomalies: number }[];
 }
 
 export type ActiveTab = 'packets' | 'sessions' | 'search' | 'analytics';

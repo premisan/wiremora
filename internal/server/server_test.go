@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,6 +25,7 @@ func doReq(h http.Handler, method, target string, body []byte) *httptest.Respons
 
 func TestServerEndpoints(t *testing.T) {
 	st := store.New(10000)
+	defer st.Close()
 	h := server.New(st, webui.FS()).Handler()
 
 	// 0. Embedded Web UI index.html served cleanly
@@ -31,14 +34,30 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("GET / failed to serve embedded UI: status=%d", rec.Code)
 	}
 
-	// 1. Upload test PCAP
+	// 0b. Cross-origin from non-local site is blocked; removed /api/upload is not available
+	badReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	badReq.Header.Set("Origin", "https://evil.example")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-local Origin, got %d", badRec.Code)
+	}
+
+	// 1. Write sample PCAP to local temp file and open via POST /api/open
+	tmpDir := t.TempDir()
+	samplePath := filepath.Join(tmpDir, "sample.pcap")
 	var sampleBuf bytes.Buffer
 	if err := pcapio.WritePCAP(&sampleBuf, pcapio.LinkTypeEthernet, pcapio.GenerateTestPackets()); err != nil {
 		t.Fatalf("WritePCAP failed: %v", err)
 	}
-	rec = doReq(h, http.MethodPost, "/api/upload?name=sample.pcap", sampleBuf.Bytes())
+	if err := os.WriteFile(samplePath, sampleBuf.Bytes(), 0o600); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	openBody, _ := json.Marshal(map[string]string{"path": samplePath})
+	rec = doReq(h, http.MethodPost, "/api/open", openBody)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /api/upload failed: status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("POST /api/open failed: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 2. Query Packets with filter
@@ -78,7 +97,22 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("expected 1 marked packet, got %d", markRes.Matched)
 	}
 
-	// 4. Get Sessions & Session Detail
+	// 3b. Locate packet endpoint
+	rec = doReq(h, http.MethodGet, "/api/packets/locate?id=1&filter=marked", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/packets/locate failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var locRes struct {
+		PacketID int  `json:"packetId"`
+		Found    bool `json:"found"`
+		Index    int  `json:"index"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &locRes)
+	if !locRes.Found || locRes.Index != 0 || locRes.PacketID != 1 {
+		t.Fatalf("unexpected locate response: %+v", locRes)
+	}
+
+	// 4. Get Sessions & Session Detail (paged)
 	rec = doReq(h, http.MethodGet, "/api/sessions", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/sessions failed: status=%d", rec.Code)
@@ -91,9 +125,17 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("expected >= 8 sessions, got %d", sessRes.Total)
 	}
 
-	rec = doReq(h, http.MethodGet, "/api/sessions/5", nil)
+	rec = doReq(h, http.MethodGet, "/api/sessions/5?eventOffset=0&eventLimit=2&chunkOffset=0&chunkLimit=2", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/sessions/5 failed: status=%d", rec.Code)
+	}
+	var sdetRes struct {
+		TotalEvents int `json:"totalEvents"`
+		Events      []any `json:"events"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &sdetRes)
+	if sdetRes.TotalEvents == 0 || len(sdetRes.Events) > 2 {
+		t.Fatalf("unexpected paged session detail: %+v", sdetRes)
 	}
 
 	// 5. Search payloads
@@ -115,7 +157,7 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/analytics failed: status=%d", rec.Code)
 	}
 
-	// 7. Export PCAP & Re-Upload
+	// 7. Export PCAP & Re-open directly from local disk
 	rec = doReq(h, http.MethodGet, "/api/export.pcap", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/export.pcap failed: status=%d", rec.Code)
@@ -125,12 +167,17 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("exported pcap is invalid: %v", err)
 	}
 
-	rec = doReq(h, http.MethodPost, "/api/upload?name=reupload.pcap", exported)
+	reopenPath := filepath.Join(tmpDir, "reopen.pcap")
+	if err := os.WriteFile(reopenPath, exported, 0o600); err != nil {
+		t.Fatalf("WriteFile reopen.pcap failed: %v", err)
+	}
+	reopenBody, _ := json.Marshal(map[string]string{"path": reopenPath})
+	rec = doReq(h, http.MethodPost, "/api/open", reopenBody)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /api/upload failed: status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("POST /api/open failed: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 8. Export PCAPNG with markers & notes, re-upload, and verify restoration
+	// 8. Export PCAPNG with markers & notes, re-open from local disk, and verify restoration
 	rec = doReq(h, http.MethodPost, "/api/packets/1/mark", []byte(`{"marked":true,"note":"타임아웃 시작점"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("mark pkt 1 failed: %d", rec.Code)
@@ -149,9 +196,14 @@ func TestServerEndpoints(t *testing.T) {
 	}
 	exportedNG := rec.Body.Bytes()
 
-	rec = doReq(h, http.MethodPost, "/api/upload?name=saved-2026.pcapng", exportedNG)
+	ngPath := filepath.Join(tmpDir, "saved-2026.pcapng")
+	if err := os.WriteFile(ngPath, exportedNG, 0o600); err != nil {
+		t.Fatalf("WriteFile saved-2026.pcapng failed: %v", err)
+	}
+	ngBody, _ := json.Marshal(map[string]string{"path": ngPath})
+	rec = doReq(h, http.MethodPost, "/api/open", ngBody)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /api/upload pcapng failed: status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("POST /api/open pcapng failed: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	rec = doReq(h, http.MethodGet, "/api/packets/1", nil)

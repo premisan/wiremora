@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Copy, MessageSquareText, Search, X } from 'lucide-react';
 import { api, formatBytes, stateBadgeClass } from '../api';
 import { useI18n } from '../i18n';
-import type { SessionDetail } from '../types';
+import type { SessionDetail, StreamChunk } from '../types';
 
 interface FollowStreamModalProps {
   sessionId: number | null;
   onClose: () => void;
   onJumpToPacket: (packetId: number) => void;
 }
+
+const CHUNK_PAGE_SIZE = 200;
 
 export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
   sessionId,
@@ -17,19 +19,64 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
 }) => {
   const { t } = useI18n();
   const [detail, setDetail] = useState<SessionDetail | null>(null);
+  const [allChunks, setAllChunks] = useState<StreamChunk[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [viewMode, setViewMode] = useState<'text' | 'hex'>('text');
   const [dirFilter, setDirFilter] = useState<'all' | 'c2s' | 's2c'>('all');
   const [findQuery, setFindQuery] = useState('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!sessionId) return;
-    api.getSessionDetail(sessionId).then(setDetail).catch(() => setDetail(null));
+    if (!sessionId) {
+      setDetail(null);
+      setAllChunks([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getSessionDetail(sessionId, { eventLimit: 1, chunkOffset: 0, chunkLimit: CHUNK_PAGE_SIZE })
+      .then((d) => {
+        if (cancelled) return;
+        setDetail(d);
+        setAllChunks(d.chunks || []);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDetail(null);
+          setAllChunks([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId]);
+
+  const handleLoadMoreChunks = useCallback(async () => {
+    if (!sessionId || !detail || loadingMore) return;
+    const total = detail.totalChunks ?? allChunks.length;
+    if (allChunks.length >= total) return;
+    setLoadingMore(true);
+    try {
+      const next = await api.getSessionDetail(sessionId, {
+        eventLimit: 1,
+        chunkOffset: allChunks.length,
+        chunkLimit: CHUNK_PAGE_SIZE,
+      });
+      setDetail(next);
+      setAllChunks((prev) => [...prev, ...(next.chunks || [])]);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [sessionId, detail, loadingMore, allChunks.length]);
 
   if (!sessionId) return null;
 
-  const chunks = (detail?.chunks || []).filter((c) => {
+  const totalChunks = detail?.totalChunks ?? allChunks.length;
+  const remainingChunks = Math.max(0, totalChunks - allChunks.length);
+
+  const chunks = allChunks.filter((c) => {
     if (dirFilter !== 'all' && c.direction !== dirFilter) return false;
     if (findQuery.trim()) {
       const q = findQuery.toLowerCase();
@@ -85,6 +132,14 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
                 <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>
                   {detail.clientIp}:{detail.clientPort} ↔ {detail.serverIp}:{detail.serverPort}
                 </span>
+                {remainingChunks > 0 && (
+                  <span className="badge badge-blue">
+                    {t('stream.showingChunks', {
+                      loaded: allChunks.length.toLocaleString(),
+                      total: totalChunks.toLocaleString(),
+                    })}
+                  </span>
+                )}
               </>
             )}
           </div>
@@ -143,54 +198,70 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
           {chunks.length === 0 ? (
             <div className="empty-state">{t('stream.empty')}</div>
           ) : (
-            chunks.map((c, idx) => (
-              <div key={`${c.packetId}-${idx}`} className={`stream-bubble ${c.direction}`}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: 6,
-                    fontSize: 11.5,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span
-                      style={{
-                        fontWeight: 700,
-                        color: c.direction === 'c2s' ? '#38bdf8' : '#34d399',
-                      }}
-                    >
-                      {c.direction === 'c2s' ? 'CLIENT → SERVER' : 'SERVER → CLIENT'}
-                    </span>
-                    <button
-                      className="btn btn-xs"
-                      onClick={() => {
-                        onClose();
-                        onJumpToPacket(c.packetId);
-                      }}
-                    >
-                      Packet #{c.packetId}
-                    </button>
-                    <span className="mono" style={{ color: 'var(--text-3)' }}>
-                      {c.protocol} · {formatBytes(c.size)} · {c.relSec.toFixed(3)}s
-                    </span>
+            <>
+              {chunks.map((c, idx) => (
+                <div key={`${c.packetId}-${idx}`} className={`stream-bubble ${c.direction}`}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 6,
+                      fontSize: 11.5,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color: c.direction === 'c2s' ? '#38bdf8' : '#34d399',
+                        }}
+                      >
+                        {c.direction === 'c2s' ? 'CLIENT → SERVER' : 'SERVER → CLIENT'}
+                      </span>
+                      <button
+                        className="btn btn-xs"
+                        onClick={() => {
+                          onClose();
+                          onJumpToPacket(c.packetId);
+                        }}
+                      >
+                        Packet #{c.packetId}
+                      </button>
+                      <span className="mono" style={{ color: 'var(--text-3)' }}>
+                        {c.protocol} · {formatBytes(c.size)} · {c.relSec.toFixed(3)}s
+                      </span>
+                    </div>
                   </div>
+                  <pre
+                    style={{
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      fontFamily: 'var(--mono)',
+                      fontSize: 12,
+                      color: 'var(--text-0)',
+                      margin: 0,
+                    }}
+                  >
+                    {highlight(viewMode === 'hex' ? c.hex : c.text)}
+                  </pre>
                 </div>
-                <pre
-                  style={{
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    fontFamily: 'var(--mono)',
-                    fontSize: 12,
-                    color: 'var(--text-0)',
-                    margin: 0,
-                  }}
-                >
-                  {highlight(viewMode === 'hex' ? c.hex : c.text)}
-                </pre>
-              </div>
-            ))
+              ))}
+
+              {remainingChunks > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '12px 0' }}>
+                  <button
+                    className="btn"
+                    onClick={handleLoadMoreChunks}
+                    disabled={loadingMore}
+                  >
+                    {loadingMore
+                      ? t('sessions.loadingMore')
+                      : t('stream.loadMoreChunks', { remaining: remainingChunks.toLocaleString() })}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

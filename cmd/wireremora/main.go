@@ -12,11 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
 
+	"github.com/premisan/wireremora/internal/nativepicker"
 	"github.com/premisan/wireremora/internal/pcapio"
 	"github.com/premisan/wireremora/internal/server"
 	"github.com/premisan/wireremora/internal/store"
@@ -24,6 +24,11 @@ import (
 )
 
 const version = "0.1.0"
+
+func init() {
+	// Pin main() to OS thread 0 so macOS native AppKit NSOpenPanel runs safely and instantaneously.
+	runtime.LockOSThread()
+}
 
 func main() {
 	var (
@@ -49,7 +54,7 @@ func main() {
 	flag.StringVar(&bpf, "bpf", "", "BPF capture filter for live capture")
 	flag.BoolVar(&fromStdin, "stdin", false, "Read streaming PCAP/PCAPNG packets from stdin")
 	flag.BoolVar(&noOpen, "no-open", false, "Do not automatically open the web browser")
-	flag.IntVar(&maxPackets, "max-packets", 100000, "Maximum packets to keep in memory")
+	flag.IntVar(&maxPackets, "max-packets", 2000000, "Maximum packets to index (0 = unlimited)")
 	flag.BoolVar(&showVer, "version", false, "Print version and exit")
 
 	flag.Usage = func() {
@@ -87,16 +92,12 @@ Flags:
 	}
 
 	st := store.New(maxPackets)
+	defer st.Close()
 
 	// Load initial source if specified
 	switch {
 	case readFile != "":
-		f, err := os.Open(readFile)
-		if err != nil {
-			log.Fatalf("failed to open %s: %v", readFile, err)
-		}
-		n, err := st.LoadPCAPStream(f, filepath.Base(readFile))
-		f.Close()
+		n, err := st.LoadPCAPFile(readFile)
 		if err != nil {
 			log.Fatalf("failed to read capture %s: %v", readFile, err)
 		}
@@ -141,9 +142,14 @@ Flags:
 		}()
 	}
 
-	// Graceful shutdown on SIGINT / SIGTERM
+	// Graceful shutdown on SIGINT / SIGTERM while servicing native OS file picker on thread 0
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	stopCh := make(chan struct{})
+	go func() {
+		<-sigCh
+		close(stopCh)
+	}()
 
 	go func() {
 		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -151,7 +157,7 @@ Flags:
 		}
 	}()
 
-	<-sigCh
+	nativepicker.RunMainLoop(stopCh)
 	log.Printf("Shutting down WireRemora...")
 	st.StopLive()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

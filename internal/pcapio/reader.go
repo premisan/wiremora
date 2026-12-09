@@ -408,6 +408,12 @@ func ngTimestamp(raw uint64, resol float64) time.Time {
 
 // WritePCAP encodes RawPackets into classic little-endian microsecond PCAP format.
 func WritePCAP(w io.Writer, linkType uint32, packets []*RawPacket) error {
+	return WritePCAPStream(w, linkType, len(packets), func(i int) *RawPacket { return packets[i] })
+}
+
+// WritePCAPStream streams count packets lazily via get(i) into classic PCAP format.
+func WritePCAPStream(w io.Writer, linkType uint32, count int, get func(int) *RawPacket) error {
+	bw := bufio.NewWriterSize(w, 64*1024)
 	var ghdr [24]byte
 	binary.LittleEndian.PutUint32(ghdr[0:4], 0xa1b2c3d4)
 	binary.LittleEndian.PutUint16(ghdr[4:6], 2)
@@ -416,12 +422,16 @@ func WritePCAP(w io.Writer, linkType uint32, packets []*RawPacket) error {
 	binary.LittleEndian.PutUint32(ghdr[12:16], 0)
 	binary.LittleEndian.PutUint32(ghdr[16:20], 65535)
 	binary.LittleEndian.PutUint32(ghdr[20:24], linkType)
-	if _, err := w.Write(ghdr[:]); err != nil {
+	if _, err := bw.Write(ghdr[:]); err != nil {
 		return err
 	}
 
 	var phdr [16]byte
-	for _, p := range packets {
+	for i := 0; i < count; i++ {
+		p := get(i)
+		if p == nil {
+			continue
+		}
 		sec := uint32(p.Timestamp.Unix())
 		usec := uint32(p.Timestamp.Nanosecond() / 1000)
 		capLen := uint32(len(p.Data))
@@ -433,40 +443,46 @@ func WritePCAP(w io.Writer, linkType uint32, packets []*RawPacket) error {
 		binary.LittleEndian.PutUint32(phdr[4:8], usec)
 		binary.LittleEndian.PutUint32(phdr[8:12], capLen)
 		binary.LittleEndian.PutUint32(phdr[12:16], origLen)
-		if _, err := w.Write(phdr[:]); err != nil {
+		if _, err := bw.Write(phdr[:]); err != nil {
 			return err
 		}
-		if _, err := w.Write(p.Data); err != nil {
+		if _, err := bw.Write(p.Data); err != nil {
 			return err
 		}
 	}
-	return nil
+	return bw.Flush()
 }
 
 // WritePCAPNG encodes RawPackets into PCAPNG format, preserving per-packet Comments
 // via standard EPB opt_comment (code 1) blocks compatible with Wireshark.
 func WritePCAPNG(w io.Writer, defaultLinkType uint32, packets []*RawPacket) error {
+	return WritePCAPNGStream(w, defaultLinkType, len(packets), func(i int) *RawPacket { return packets[i] })
+}
+
+// WritePCAPNGStream streams count packets lazily via get(i) into PCAPNG format without buffering all packets in RAM.
+func WritePCAPNGStream(w io.Writer, defaultLinkType uint32, count int, get func(int) *RawPacket) error {
+	bw := bufio.NewWriterSize(w, 64*1024)
 	writeBlock := func(blockType uint32, body []byte) error {
 		pad := (4 - (len(body) % 4)) % 4
 		total := uint32(12 + len(body) + pad)
 		var head [8]byte
 		binary.LittleEndian.PutUint32(head[0:4], blockType)
 		binary.LittleEndian.PutUint32(head[4:8], total)
-		if _, err := w.Write(head[:]); err != nil {
+		if _, err := bw.Write(head[:]); err != nil {
 			return err
 		}
-		if _, err := w.Write(body); err != nil {
+		if _, err := bw.Write(body); err != nil {
 			return err
 		}
 		if pad > 0 {
 			var zeros [4]byte
-			if _, err := w.Write(zeros[:pad]); err != nil {
+			if _, err := bw.Write(zeros[:pad]); err != nil {
 				return err
 			}
 		}
 		var tail [4]byte
 		binary.LittleEndian.PutUint32(tail[:], total)
-		_, err := w.Write(tail[:])
+		_, err := bw.Write(tail[:])
 		return err
 	}
 
@@ -490,28 +506,17 @@ func WritePCAPNG(w io.Writer, defaultLinkType uint32, packets []*RawPacket) erro
 	binary.LittleEndian.PutUint16(shbFixed[6:8], 0)
 	binary.LittleEndian.PutUint64(shbFixed[8:16], ^uint64(0))
 	shb.Write(shbFixed[:])
-	appendOpt(&shb, 4, []byte("WireRemora")) // shb_userappl
-	appendOpt(&shb, 0, nil)                  // opt_endofopt
+	appendOpt(&shb, 4, []byte("WireRemora"))
+	appendOpt(&shb, 0, nil)
 	if err := writeBlock(ngBlockSHB, shb.Bytes()); err != nil {
 		return err
 	}
 
-	// 2. Collect distinct link types and emit one Interface Description Block (IDB) per link type
+	// 2. Emit default IDB (and dynamically emit additional IDBs if a packet has a different LinkType)
 	ifaceByLT := make(map[uint32]uint32)
-	var linkTypes []uint32
-	for _, p := range packets {
-		lt := p.LinkType
-		if _, exists := ifaceByLT[lt]; !exists {
-			ifaceByLT[lt] = uint32(len(linkTypes))
-			linkTypes = append(linkTypes, lt)
-		}
-	}
-	if len(linkTypes) == 0 {
-		ifaceByLT[defaultLinkType] = 0
-		linkTypes = append(linkTypes, defaultLinkType)
-	}
-
-	for _, lt := range linkTypes {
+	emitIDB := func(lt uint32) (uint32, error) {
+		id := uint32(len(ifaceByLT))
+		ifaceByLT[lt] = id
 		var idb bytes.Buffer
 		var idbFixed [8]byte
 		binary.LittleEndian.PutUint16(idbFixed[0:2], uint16(lt))
@@ -519,15 +524,29 @@ func WritePCAPNG(w io.Writer, defaultLinkType uint32, packets []*RawPacket) erro
 		binary.LittleEndian.PutUint32(idbFixed[4:8], 65535)
 		idb.Write(idbFixed[:])
 		appendOpt(&idb, 9, []byte{6}) // if_tsresol = 10^-6 (microseconds)
-		appendOpt(&idb, 0, nil)       // opt_endofopt
-		if err := writeBlock(ngBlockIDB, idb.Bytes()); err != nil {
-			return err
-		}
+		appendOpt(&idb, 0, nil)
+		return id, writeBlock(ngBlockIDB, idb.Bytes())
 	}
 
-	// 3. Enhanced Packet Blocks (EPB)
-	for _, p := range packets {
-		ifaceID := ifaceByLT[p.LinkType]
+	if _, err := emitIDB(defaultLinkType); err != nil {
+		return err
+	}
+
+	// 3. Stream Enhanced Packet Blocks (EPB)
+	var epb bytes.Buffer
+	for i := 0; i < count; i++ {
+		p := get(i)
+		if p == nil {
+			continue
+		}
+		ifaceID, ok := ifaceByLT[p.LinkType]
+		if !ok {
+			var err error
+			ifaceID, err = emitIDB(p.LinkType)
+			if err != nil {
+				return err
+			}
+		}
 		capLen := uint32(len(p.Data))
 		origLen := uint32(p.OriginalLen)
 		if origLen < capLen {
@@ -537,7 +556,7 @@ func WritePCAPNG(w io.Writer, defaultLinkType uint32, packets []*RawPacket) erro
 		tsHigh := uint32(tsUs >> 32)
 		tsLow := uint32(tsUs & 0xffffffff)
 
-		var epb bytes.Buffer
+		epb.Reset()
 		var epbFixed [20]byte
 		binary.LittleEndian.PutUint32(epbFixed[0:4], ifaceID)
 		binary.LittleEndian.PutUint32(epbFixed[4:8], tsHigh)
@@ -551,12 +570,12 @@ func WritePCAPNG(w io.Writer, defaultLinkType uint32, packets []*RawPacket) erro
 			epb.Write(zeros[:pad])
 		}
 		if p.Comment != "" {
-			appendOpt(&epb, 1, []byte(p.Comment)) // opt_comment
-			appendOpt(&epb, 0, nil)               // opt_endofopt
+			appendOpt(&epb, 1, []byte(p.Comment))
+			appendOpt(&epb, 0, nil)
 		}
 		if err := writeBlock(ngBlockEPB, epb.Bytes()); err != nil {
 			return err
 		}
 	}
-	return nil
+	return bw.Flush()
 }

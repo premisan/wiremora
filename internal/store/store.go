@@ -1,9 +1,12 @@
 package store
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -34,15 +37,15 @@ type Event struct {
 
 // Analytics aggregates traffic stats for the real-time dashboard.
 type Analytics struct {
-	TotalPackets    int               `json:"totalPackets"`
-	TotalBytes      int64             `json:"totalBytes"`
-	TotalSessions   int               `json:"totalSessions"`
-	DurationSec     float64           `json:"durationSec"`
-	Protocols       []KVCount         `json:"protocols"`
-	SessionStates   []KVCount         `json:"sessionStates"`
-	Anomalies       []KVCount         `json:"anomalies"`
-	TopTalkers      []TalkerStat      `json:"topTalkers"`
-	Timeline        []TimelineBucket  `json:"timeline"`
+	TotalPackets  int              `json:"totalPackets"`
+	TotalBytes    int64            `json:"totalBytes"`
+	TotalSessions int              `json:"totalSessions"`
+	DurationSec   float64          `json:"durationSec"`
+	Protocols     []KVCount        `json:"protocols"`
+	SessionStates []KVCount        `json:"sessionStates"`
+	Anomalies     []KVCount        `json:"anomalies"`
+	TopTalkers    []TalkerStat     `json:"topTalkers"`
+	Timeline      []TimelineBucket `json:"timeline"`
 }
 
 // KVCount is a labeled count pair for charts.
@@ -61,36 +64,39 @@ type TalkerStat struct {
 
 // TimelineBucket aggregates packets & bytes into a time slice for the I/O chart.
 type TimelineBucket struct {
-	RelSec   float64 `json:"relSec"`
-	Packets  int     `json:"packets"`
-	Bytes    int64   `json:"bytes"`
-	Anomalies int    `json:"anomalies"`
+	RelSec    float64 `json:"relSec"`
+	EndRelSec float64 `json:"endRelSec"`
+	Timestamp string  `json:"timestamp,omitempty"`
+	Packets   int     `json:"packets"`
+	Bytes     int64   `json:"bytes"`
+	Anomalies int     `json:"anomalies"`
 }
 
-// Store holds all packets, tracked sessions, live capture state, and SSE subscribers.
+// Store holds compact packet indices, disk-backed raw wire bytes, tracked sessions,
+// live capture state, and SSE subscribers.
 type Store struct {
 	mu          sync.RWMutex
 	packets     []*dissect.Packet
-	raws        []*pcapio.RawPacket
+	backing     *rawBacking
 	tracker     *session.Tracker
 	sourceName  string
 	sourceKind  string // "empty", "file", "live", "stdin"
 	linkType    uint32
 	totalBytes  int64
-	maxPackets  int
+	maxPackets  int // <= 0 means unlimited
+	truncated   bool
 	live        *capture.LiveSession
 	tshark      capture.TSharkStatus
 	subs        map[chan Event]struct{}
 	batchMu     sync.Mutex
 	pendingPkts []dissect.PacketSummary
+	stopFlush   chan struct{}
 }
 
-// New creates a new thread-safe packet Store.
+// New creates a new thread-safe packet Store. maxPackets <= 0 means unlimited.
 func New(maxPackets int) *Store {
-	if maxPackets <= 0 {
-		maxPackets = 100000
-	}
 	s := &Store{
+		backing:    newRawBacking(),
 		tracker:    session.NewTracker(),
 		sourceName: "Empty",
 		sourceKind: "empty",
@@ -99,24 +105,41 @@ func New(maxPackets int) *Store {
 		live:       capture.NewLiveSession(),
 		tshark:     capture.DetectTShark(),
 		subs:       make(map[chan Event]struct{}),
+		stopFlush:  make(chan struct{}),
 	}
 	go s.flushLoop()
 	return s
 }
 
+// Close stops background tasks and deletes the temporary raw backing file.
+func (s *Store) Close() {
+	s.live.Stop()
+	select {
+	case <-s.stopFlush:
+	default:
+		close(s.stopFlush)
+	}
+	s.backing.Close()
+}
+
 func (s *Store) flushLoop() {
 	ticker := time.NewTicker(120 * time.Millisecond)
 	defer ticker.Stop()
-	for range ticker.C {
-		s.batchMu.Lock()
-		if len(s.pendingPkts) == 0 {
+	for {
+		select {
+		case <-s.stopFlush:
+			return
+		case <-ticker.C:
+			s.batchMu.Lock()
+			if len(s.pendingPkts) == 0 {
+				s.batchMu.Unlock()
+				continue
+			}
+			batch := s.pendingPkts
+			s.pendingPkts = nil
 			s.batchMu.Unlock()
-			continue
+			s.broadcast(Event{Type: EventPackets, Payload: batch})
 		}
-		batch := s.pendingPkts
-		s.pendingPkts = nil
-		s.batchMu.Unlock()
-		s.broadcast(Event{Type: EventPackets, Payload: batch})
 	}
 }
 
@@ -144,12 +167,11 @@ func (s *Store) broadcast(ev Event) {
 		select {
 		case ch <- ev:
 		default:
-			// Drop if slow consumer
 		}
 	}
 }
 
-// Status returns a snapshot of the engine status.
+// StatusSnapshot reports current capture & engine metadata.
 type StatusSnapshot struct {
 	SourceName   string               `json:"sourceName"`
 	SourceKind   string               `json:"sourceKind"`
@@ -158,6 +180,8 @@ type StatusSnapshot struct {
 	MarkedCount  int                  `json:"markedCount"`
 	MarkedIDs    []int                `json:"markedIds,omitempty"`
 	TotalBytes   int64                `json:"totalBytes"`
+	MaxPackets   int                  `json:"maxPackets"`
+	Truncated    bool                 `json:"truncated,omitempty"`
 	Live         capture.Status       `json:"live"`
 	TShark       capture.TSharkStatus `json:"tshark"`
 }
@@ -179,21 +203,24 @@ func (s *Store) Status() StatusSnapshot {
 		MarkedCount:  len(markedIDs),
 		MarkedIDs:    markedIDs,
 		TotalBytes:   s.totalBytes,
+		MaxPackets:   s.maxPackets,
+		Truncated:    s.truncated,
 		Live:         s.live.Status(),
 		TShark:       s.tshark,
 	}
 }
 
-// Clear resets the store, updates source metadata, and notifies subscribers.
+// Clear resets the store, deletes the backing spill file, and notifies subscribers.
 func (s *Store) Clear(sourceName, sourceKind string) {
 	if sourceKind == "" {
 		sourceKind = "empty"
 	}
 	s.mu.Lock()
 	s.packets = nil
-	s.raws = nil
+	s.backing.Reset()
 	s.tracker.Reset()
 	s.totalBytes = 0
+	s.truncated = false
 	s.sourceName = sourceName
 	s.sourceKind = sourceKind
 	s.mu.Unlock()
@@ -210,9 +237,10 @@ func (s *Store) Clear(sourceName, sourceKind string) {
 func (s *Store) ClearBuffer() {
 	s.mu.Lock()
 	s.packets = nil
-	s.raws = nil
+	s.backing.Reset()
 	s.tracker.Reset()
 	s.totalBytes = 0
+	s.truncated = false
 	name := s.sourceName
 	kind := s.sourceKind
 	s.mu.Unlock()
@@ -225,24 +253,31 @@ func (s *Store) ClearBuffer() {
 	s.broadcast(Event{Type: EventStatus, Payload: s.Status()})
 }
 
-// AddRawPacket dissects and appends a single raw packet (safe for streaming/live capture).
+// AddRawPacket spills wire bytes to disk backing, runs fast summary dissection, and tracks session state.
 func (s *Store) AddRawPacket(raw *pcapio.RawPacket, streamNotify bool) *dissect.Packet {
 	s.mu.Lock()
-	if len(s.packets) >= s.maxPackets {
+	if s.maxPackets > 0 && len(s.packets) >= s.maxPackets {
+		s.truncated = true
+		s.mu.Unlock()
+		return nil
+	}
+	if err := s.backing.Append(raw); err != nil {
 		s.mu.Unlock()
 		return nil
 	}
 	id := len(s.packets) + 1
-	pkt := dissect.Dissect(id, raw)
+	pkt := dissect.DissectSummary(id, raw)
 	applyRawCommentToPacket(pkt, raw.Comment)
 	s.tracker.Track(pkt)
 	s.packets = append(s.packets, pkt)
-	s.raws = append(s.raws, raw)
 	s.totalBytes += int64(raw.OriginalLen)
 	if id == 1 {
 		s.linkType = raw.LinkType
 	}
-	summary := pkt.Summary()
+	var summary dissect.PacketSummary
+	if streamNotify {
+		summary = pkt.Summary()
+	}
 	s.mu.Unlock()
 
 	if streamNotify {
@@ -253,7 +288,25 @@ func (s *Store) AddRawPacket(raw *pcapio.RawPacket, streamNotify bool) *dissect.
 	return pkt
 }
 
-// LoadPCAPStream reads all packets from a PCAP/PCAPNG io.Reader and replaces current capture.
+// LoadPCAPFile opens a local PCAP/PCAPNG file directly from disk using a 256KB read buffer.
+func (s *Store) LoadPCAPFile(filePath string) (int, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if info.IsDir() {
+		return 0, fmt.Errorf("%s is a directory", filePath)
+	}
+	br := bufio.NewReaderSize(f, 256*1024)
+	return s.LoadPCAPStream(br, filepath.Base(filePath))
+}
+
+// LoadPCAPStream streams packets from a PCAP/PCAPNG io.Reader into disk-backed storage.
 func (s *Store) LoadPCAPStream(r io.Reader, name string) (int, error) {
 	s.live.Stop()
 	reader, err := pcapio.NewReader(r)
@@ -271,11 +324,10 @@ func (s *Store) LoadPCAPStream(r io.Reader, name string) (int, error) {
 		if err != nil {
 			return count, err
 		}
-		s.AddRawPacket(raw, false)
-		count++
-		if count >= s.maxPackets {
+		if s.AddRawPacket(raw, false) == nil {
 			break
 		}
+		count++
 	}
 	s.broadcast(Event{Type: EventReset, Payload: map[string]any{"sourceName": name, "sourceKind": "file", "count": count}})
 	s.broadcast(Event{Type: EventStatus, Payload: s.Status()})
@@ -313,7 +365,7 @@ func (s *Store) StopLive() {
 	s.broadcast(Event{Type: EventStatus, Payload: s.Status()})
 }
 
-// QueryPackets returns filtered packet summaries with pagination.
+// PacketQuery defines filtering and pagination for packet listing.
 type PacketQuery struct {
 	FilterExpr string
 	SessionID  int
@@ -331,13 +383,41 @@ type PacketQueryResult struct {
 	Packets []dissect.PacketSummary `json:"packets"`
 }
 
+func (s *Store) matchPacketQuery(p *dissect.Packet, q PacketQuery, expr *filter.Expr) bool {
+	if q.SessionID > 0 && p.SessionID != q.SessionID {
+		return false
+	}
+	if q.Protocol != "" && !strings.EqualFold(p.Protocol, q.Protocol) && !strings.EqualFold(p.Transport, q.Protocol) {
+		return false
+	}
+	if q.Anomaly && len(p.Anomalies) == 0 {
+		return false
+	}
+	if q.Marked && !p.Marked {
+		return false
+	}
+	var ctx filter.Context
+	if sess := s.tracker.GetSessionByID(p.SessionID); sess != nil {
+		ctx.SessionState = sess.State
+		ctx.SessionHost = sess.HostName
+	}
+	pid := p.ID
+	ctx.ReadRaw = func() []byte {
+		return s.backing.ReadBytes(pid)
+	}
+	return expr.Match(p, ctx)
+}
+
 func (s *Store) QueryPackets(q PacketQuery) (*PacketQueryResult, error) {
 	expr, err := filter.Compile(q.FilterExpr)
 	if err != nil {
 		return nil, err
 	}
 	if q.Limit <= 0 {
-		q.Limit = 2000
+		q.Limit = 500
+	}
+	if q.Limit > 5000 {
+		q.Limit = 5000
 	}
 	if q.Offset < 0 {
 		q.Offset = 0
@@ -347,28 +427,25 @@ func (s *Store) QueryPackets(q PacketQuery) (*PacketQueryResult, error) {
 	defer s.mu.RUnlock()
 
 	total := len(s.packets)
+	// Fast O(1) slice when no filter is active!
+	if q.FilterExpr == "" && q.SessionID <= 0 && q.Protocol == "" && !q.Anomaly && !q.Marked {
+		end := min(total, q.Offset+q.Limit)
+		out := make([]dissect.PacketSummary, 0, max(0, end-q.Offset))
+		for i := q.Offset; i < end; i++ {
+			out = append(out, s.packets[i].Summary())
+		}
+		return &PacketQueryResult{
+			Total:   total,
+			Matched: total,
+			Offset:  q.Offset,
+			Packets: out,
+		}, nil
+	}
+
 	matched := 0
 	out := make([]dissect.PacketSummary, 0, min(q.Limit, total))
-
 	for _, p := range s.packets {
-		if q.SessionID > 0 && p.SessionID != q.SessionID {
-			continue
-		}
-		if q.Protocol != "" && !strings.EqualFold(p.Protocol, q.Protocol) && !strings.EqualFold(p.Transport, q.Protocol) {
-			continue
-		}
-		if q.Anomaly && len(p.Anomalies) == 0 {
-			continue
-		}
-		if q.Marked && !p.Marked {
-			continue
-		}
-		var ctx filter.Context
-		if sess := s.tracker.GetSessionByID(p.SessionID); sess != nil {
-			ctx.SessionState = sess.State
-			ctx.SessionHost = sess.HostName
-		}
-		if !expr.Match(p, ctx) {
+		if !s.matchPacketQuery(p, q, expr) {
 			continue
 		}
 		if matched >= q.Offset && len(out) < q.Limit {
@@ -385,61 +462,155 @@ func (s *Store) QueryPackets(q PacketQuery) (*PacketQueryResult, error) {
 	}, nil
 }
 
-// PacketDetail extends dissect.Packet with raw hex bytes and session context for the UI inspector.
-type PacketDetail struct {
-	*dissect.Packet
-	RawBytes        []int  `json:"rawBytes"`
-	SessionState    string `json:"sessionState,omitempty"`
-	SessionHost     string `json:"sessionHost,omitempty"`
-	SessionPackets  int    `json:"sessionPackets,omitempty"`
-	NextInSession   int    `json:"nextInSession,omitempty"`
-	PrevInSession   int    `json:"prevInSession,omitempty"`
-}
-
-// GetPacket returns full details for a single packet ID (1-based).
-func (s *Store) GetPacket(id int) *PacketDetail {
+// LocatePacket returns the 0-based row index of targetID within the given filtered PacketQuery.
+func (s *Store) LocatePacket(q PacketQuery, targetID int) (int, bool, error) {
+	expr, err := filter.Compile(q.FilterExpr)
+	if err != nil {
+		return -1, false, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+
+	if targetID < 1 || targetID > len(s.packets) {
+		return -1, false, nil
+	}
+	// Fast O(1) when unfiltered
+	if q.FilterExpr == "" && q.SessionID <= 0 && q.Protocol == "" && !q.Anomaly && !q.Marked {
+		return targetID - 1, true, nil
+	}
+
+	idx := 0
+	for _, p := range s.packets {
+		if !s.matchPacketQuery(p, q, expr) {
+			continue
+		}
+		if p.ID == targetID {
+			return idx, true, nil
+		}
+		idx++
+	}
+	return -1, false, nil
+}
+
+// PacketDetail extends dissect.Packet with raw bytes and session context for the UI inspector.
+type PacketDetail struct {
+	*dissect.Packet
+	RawBytes       []int  `json:"rawBytes"`
+	SessionState   string `json:"sessionState,omitempty"`
+	SessionHost    string `json:"sessionHost,omitempty"`
+	SessionPackets int    `json:"sessionPackets,omitempty"`
+	NextInSession  int    `json:"nextInSession,omitempty"`
+	PrevInSession  int    `json:"prevInSession,omitempty"`
+}
+
+// GetPacket lazily reads raw wire bytes from disk backing and runs full dissection for 1 packet.
+func (s *Store) GetPacket(id int) *PacketDetail {
+	s.mu.RLock()
 	if id < 1 || id > len(s.packets) {
+		s.mu.RUnlock()
 		return nil
 	}
-	p := s.packets[id-1]
-	rawInts := make([]int, len(p.Raw))
-	for i, b := range p.Raw {
-		rawInts[i] = int(b)
-	}
-	det := &PacketDetail{
-		Packet:   p,
-		RawBytes: rawInts,
-	}
-	if sess := s.tracker.GetSessionByID(p.SessionID); sess != nil {
-		det.SessionState = sess.State
-		det.SessionHost = sess.HostName
-		det.SessionPackets = sess.PacketCount
-		for idx, pid := range sess.PacketIDs {
-			if pid == p.ID {
-				if idx > 0 {
-					det.PrevInSession = sess.PacketIDs[idx-1]
-				}
-				if idx+1 < len(sess.PacketIDs) {
-					det.NextInSession = sess.PacketIDs[idx+1]
-				}
-				break
+	indexed := s.packets[id-1]
+	raw := s.backing.ReadRaw(id)
+	var sessState, sessHost string
+	var sessPkts, prevInSess, nextInSess int
+	if sess := s.tracker.GetSessionByID(indexed.SessionID); sess != nil {
+		sessState = sess.State
+		sessHost = sess.HostName
+		sessPkts = sess.PacketCount
+		// Binary search PacketIDs (strictly increasing!) for O(log N) prev/next lookup
+		pos := sort.SearchInts(sess.PacketIDs, indexed.ID)
+		if pos < len(sess.PacketIDs) && sess.PacketIDs[pos] == indexed.ID {
+			if pos > 0 {
+				prevInSess = sess.PacketIDs[pos-1]
+			}
+			if pos+1 < len(sess.PacketIDs) {
+				nextInSess = sess.PacketIDs[pos+1]
 			}
 		}
 	}
-	return det
+	// Copy tracked metadata under RLock
+	relTimeSec := indexed.RelTimeSec
+	deltaMs := indexed.DeltaMs
+	sessionID := indexed.SessionID
+	sessionColor := indexed.SessionColor
+	direction := indexed.Direction
+	sessionPhase := indexed.SessionPhase
+	relatedPacket := indexed.RelatedPacket
+	relationType := indexed.RelationType
+	marked := indexed.Marked
+	markNote := indexed.MarkNote
+	anomalies := append([]string(nil), indexed.Anomalies...)
+	var tcpRelSeq, tcpRelAck uint32
+	var tcpIsRetrans bool
+	if indexed.TCP != nil {
+		tcpRelSeq = indexed.TCP.RelSeq
+		tcpRelAck = indexed.TCP.RelAck
+		tcpIsRetrans = indexed.TCP.IsRetrans
+	}
+	s.mu.RUnlock()
+
+	var full *dissect.Packet
+	var rawBytes []byte
+	if raw != nil {
+		full = dissect.Dissect(id, raw)
+		rawBytes = raw.Data
+	} else {
+		cp := *indexed
+		full = &cp
+	}
+
+	// Overlay tracked session/marker/relation state onto the freshly dissected full packet
+	full.RelTimeSec = relTimeSec
+	full.DeltaMs = deltaMs
+	full.SessionID = sessionID
+	full.SessionColor = sessionColor
+	full.Direction = direction
+	full.SessionPhase = sessionPhase
+	full.RelatedPacket = relatedPacket
+	full.RelationType = relationType
+	full.Marked = marked
+	full.MarkNote = markNote
+	if len(anomalies) > 0 {
+		full.Anomalies = anomalies
+	}
+	if full.TCP != nil {
+		full.TCP.RelSeq = tcpRelSeq
+		full.TCP.RelAck = tcpRelAck
+		full.TCP.IsRetrans = tcpIsRetrans
+		if tcpIsRetrans && !strings.HasPrefix(full.Info, "[TCP Retransmission]") {
+			full.Info = "[TCP Retransmission] " + full.Info
+		}
+	}
+
+	rawInts := make([]int, len(rawBytes))
+	for i, b := range rawBytes {
+		rawInts[i] = int(b)
+	}
+
+	return &PacketDetail{
+		Packet:         full,
+		RawBytes:       rawInts,
+		SessionState:   sessState,
+		SessionHost:    sessHost,
+		SessionPackets: sessPkts,
+		PrevInSession:  prevInSess,
+		NextInSession:  nextInSess,
+	}
 }
 
 // DeepDissectPacket invokes tshark on the requested packet ID.
 func (s *Store) DeepDissectPacket(id int) ([]dissect.Layer, error) {
 	s.mu.RLock()
-	if id < 1 || id > len(s.raws) {
+	if id < 1 || id > len(s.packets) {
 		s.mu.RUnlock()
 		return nil, fmt.Errorf("packet %d not found", id)
 	}
-	raw := s.raws[id-1]
+	raw := s.backing.ReadRaw(id)
 	s.mu.RUnlock()
+	if raw == nil {
+		return nil, fmt.Errorf("raw data for packet %d unavailable", id)
+	}
 	return capture.DeepDissectPacket(raw)
 }
 
@@ -489,36 +660,30 @@ func (s *Store) SetPacketMark(id int, marked *bool, note *string) (*dissect.Pack
 	return &sum, nil
 }
 
-// GetSession returns full details (including sequence timeline & follow-stream chunks) for a session ID.
+// GetSession returns lazily built, paginated timeline events and Follow-Stream chunks for a session ID.
 func (s *Store) GetSession(id int) *session.SessionDetail {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	det := s.tracker.GetSession(id)
-	if det == nil {
-		return nil
-	}
-	events := make([]session.TimelineEvent, len(det.Events))
-	copy(events, det.Events)
-	for i := range events {
-		pid := events[i].PacketID
-		if pid >= 1 && pid <= len(s.packets) {
-			events[i].Marked = s.packets[pid-1].Marked
-			events[i].MarkNote = s.packets[pid-1].MarkNote
-		}
-	}
-	return &session.SessionDetail{
-		Session: det.Session,
-		Events:  events,
-		Chunks:  det.Chunks,
-	}
+	return s.GetSessionPaged(id, 0, 500, 0, 200)
 }
 
-// Search executes a payload/message search across stored packets.
+// GetSessionPaged returns a slice of events and Follow-Stream chunks for large sessions.
+func (s *Store) GetSessionPaged(id, eventOffset, eventLimit, chunkOffset, chunkLimit int) *session.SessionDetail {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sess := s.tracker.GetSessionByID(id)
+	if sess == nil {
+		return nil
+	}
+	return session.BuildDetail(sess, s.packets, s.backing.ReadBytes, eventOffset, eventLimit, chunkOffset, chunkLimit)
+}
+
+// Search executes a payload/message search across stored packets using lazy disk reads.
 func (s *Store) Search(q search.Query) ([]search.Hit, error) {
 	s.mu.RLock()
 	pkts := make([]*dissect.Packet, len(s.packets))
 	copy(pkts, s.packets)
 	s.mu.RUnlock()
+
+	q.ReadRaw = s.backing.ReadBytes
 	return search.Execute(pkts, q)
 }
 
@@ -533,7 +698,6 @@ func applyRawCommentToPacket(pkt *dissect.Packet, comment string) {
 	if strings.HasPrefix(c, markCommentPrefix) {
 		pkt.MarkNote = strings.TrimSpace(strings.TrimPrefix(c, markCommentPrefix))
 	} else {
-		// Preserve native Wireshark PCAPNG packet comments as marker notes too
 		pkt.MarkNote = c
 	}
 }
@@ -548,16 +712,21 @@ func encodePacketComment(p *dissect.Packet) string {
 	return markCommentPrefix
 }
 
-// ExportCapture serializes matching (or all) packets into PCAPNG (preserving markers/notes) or classic PCAP.
-func (s *Store) ExportCapture(filterExpr string, sessionID int, format string) ([]byte, error) {
+// WriteExport streams matching packets directly into w in PCAPNG or classic PCAP format without buffering the full file in RAM.
+func (s *Store) WriteExport(w io.Writer, filterExpr string, sessionID int, format string) error {
 	expr, err := filter.Compile(filterExpr)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	type exportItem struct {
+		id      int
+		comment string
+	}
+
 	s.mu.RLock()
-	var selected []*pcapio.RawPacket
 	lt := s.linkType
-	for i, p := range s.packets {
+	var items []exportItem
+	for _, p := range s.packets {
 		if sessionID > 0 && p.SessionID != sessionID {
 			continue
 		}
@@ -566,29 +735,40 @@ func (s *Store) ExportCapture(filterExpr string, sessionID int, format string) (
 			ctx.SessionState = sess.State
 			ctx.SessionHost = sess.HostName
 		}
+		pid := p.ID
+		ctx.ReadRaw = func() []byte { return s.backing.ReadBytes(pid) }
 		if !expr.Match(p, ctx) {
 			continue
 		}
-		rawCopy := *s.raws[i]
-		rawCopy.Comment = encodePacketComment(p)
-		selected = append(selected, &rawCopy)
+		items = append(items, exportItem{id: p.ID, comment: encodePacketComment(p)})
 	}
 	s.mu.RUnlock()
 
-	var buf bytes.Buffer
 	if strings.EqualFold(format, "pcap") {
-		if err := pcapio.WritePCAP(&buf, lt, selected); err != nil {
-			return nil, err
+		return pcapio.WritePCAPStream(w, lt, len(items), func(idx int) *pcapio.RawPacket {
+			raw := s.backing.ReadRaw(items[idx].id)
+			return raw
+		})
+	}
+	return pcapio.WritePCAPNGStream(w, lt, len(items), func(idx int) *pcapio.RawPacket {
+		raw := s.backing.ReadRaw(items[idx].id)
+		if raw != nil {
+			raw.Comment = items[idx].comment
 		}
-	} else {
-		if err := pcapio.WritePCAPNG(&buf, lt, selected); err != nil {
-			return nil, err
-		}
+		return raw
+	})
+}
+
+// ExportCapture serializes matching packets into an in-memory byte slice (for small exports/tests).
+func (s *Store) ExportCapture(filterExpr string, sessionID int, format string) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := s.WriteExport(&buf, filterExpr, sessionID, format); err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
 
-// ExportPCAP serializes matching (or all) packets into classic PCAP bytes.
+// ExportPCAP serializes matching packets into classic PCAP bytes.
 func (s *Store) ExportPCAP(filterExpr string, sessionID int) ([]byte, error) {
 	return s.ExportCapture(filterExpr, sessionID, "pcap")
 }
@@ -614,8 +794,21 @@ func (s *Store) Analytics() Analytics {
 		bucketWidth = 1.0
 	}
 	buckets := make([]TimelineBucket, numBuckets)
+	var baseTS time.Time
+	if len(s.packets) > 0 {
+		baseTS = s.packets[0].Timestamp
+	}
 	for i := range buckets {
-		buckets[i].RelSec = float64(i) * bucketWidth
+		startSec := float64(i) * bucketWidth
+		endSec := float64(i+1) * bucketWidth
+		if i == numBuckets-1 && durSec > startSec {
+			endSec = durSec
+		}
+		buckets[i].RelSec = startSec
+		buckets[i].EndRelSec = endSec
+		if !baseTS.IsZero() {
+			buckets[i].Timestamp = baseTS.Add(time.Duration(startSec * float64(time.Second))).Format(time.RFC3339Nano)
+		}
 	}
 
 	for _, p := range s.packets {

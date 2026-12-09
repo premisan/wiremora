@@ -46,6 +46,12 @@ const en = {
   'topbar.switchToLight': 'Switch to Light mode',
   'topbar.switchToDark': 'Switch to Dark mode',
   'topbar.switchLang': 'Switch language to 한국어',
+  'topbar.truncatedBadge': 'LIMIT',
+  'topbar.truncatedTitle': 'Reached packet limit ({max}). Restart with --max-packets 0 for unlimited.',
+
+  // Local File Open
+  'localFile.nativeUnsupported': 'OS native file picker is unavailable in this environment. Open via CLI: `wireremora <file.pcapng>`.',
+  'localFile.indexingBanner': 'Reading & indexing local file directly from disk:',
 
   // Live Capture Modal
   'live.modalTitle': 'Live Network Packet Capture',
@@ -148,9 +154,9 @@ const en = {
 
   // PacketTable
   'table.emptyTitle': 'No packets to display',
-  'table.emptyDesc': 'Start a live capture or open a PCAP / PCAPNG file to begin. You can also drag and drop a capture file anywhere on this window.',
+  'table.emptyDesc': 'Open a local PCAP / PCAPNG file directly from disk, stream via stdin (e.g. tcpdump -U -w - | wireremora -), or start a live capture.',
   'table.startLiveBtn': 'Start Live Capture',
-  'table.openFileBtn': 'Open PCAP File',
+  'table.openFileBtn': 'Open Local File',
   'table.colMarkTitle': 'Packet Marker (Shortcut: M)',
   'table.markAdd': 'Mark packet (M)',
   'table.markRemove': 'Remove marker (M)',
@@ -225,6 +231,9 @@ const en = {
   'sessions.deltaTitle': 'Delta since previous packet in session (Δ)',
   'sessions.elapsedTitle': 'Elapsed since session start (Capture offset: +{sec}s)',
   'sessions.selectPrompt': 'Select a session on the left to inspect its connection flow.',
+  'sessions.showingEvents': 'Showing {loaded} of {total} frames',
+  'sessions.loadMoreEvents': 'Load more frames ({remaining} remaining)',
+  'sessions.loadingMore': 'Loading...',
 
   // FollowStreamModal
   'stream.title': 'Follow Stream — Session #S{id}',
@@ -232,6 +241,8 @@ const en = {
   'stream.dirAll': 'All Directions',
   'stream.copyAll': 'Copy All',
   'stream.empty': 'No payload data in this stream.',
+  'stream.showingChunks': 'Loaded {loaded} / {total} chunks',
+  'stream.loadMoreChunks': 'Load more chunks ({remaining} remaining)',
 
   // SearchView
   'search.placeholderText': 'Search packet messages / payloads (↑ for history)',
@@ -272,12 +283,13 @@ const en = {
   'analytics.clickFilterAnomalies': 'Click to filter anomalous packets',
   'analytics.healthyTraffic': 'Healthy traffic',
   'analytics.ioTitle': 'Packet I/O Over Time (with Anomaly Spikes)',
+  'analytics.ioLegendPackets': 'Packets',
+  'analytics.ioLegendAnomalies': 'Anomalies',
+  'analytics.ioPeak': 'Peak {count} pkts',
   'analytics.protoTitle': 'Protocol Distribution (click to filter)',
+  'analytics.protoHeaderMeta': 'Share / Packets / Volume',
   'analytics.topTalkersTitle': 'Top Talkers (click IP to filter)',
   'analytics.statesAnomaliesTitle': 'Session States & Anomaly Breakdown',
-
-  // Drag & Drop
-  'drop.message': 'Drop a .pcap / .pcapng file here to analyze',
 } as const;
 
 export type I18nKey = keyof typeof en;
@@ -304,6 +316,12 @@ const ko: Record<I18nKey, string> = {
   'topbar.switchToLight': '라이트 모드로 전환',
   'topbar.switchToDark': '다크 모드로 전환',
   'topbar.switchLang': 'Switch language to English',
+  'topbar.truncatedBadge': '상한 도달',
+  'topbar.truncatedTitle': '최대 패킷 수({max}개) 상한에 도달했습니다. 무제한으로 열려면 --max-packets 0 옵션으로 실행하세요.',
+
+  // Local File Open
+  'localFile.nativeUnsupported': '현재 환경에서는 OS 파일 선택 창을 사용할 수 없습니다. CLI에서 `wireremora <파일경로>`로 열어주세요.',
+  'localFile.indexingBanner': '로컬 디스크에서 직접 읽고 인덱싱 중:',
 
   // Live Capture Modal
   'live.modalTitle': '실시간 네트워크 패킷 캡처',
@@ -406,9 +424,9 @@ const ko: Record<I18nKey, string> = {
 
   // PacketTable
   'table.emptyTitle': '표시할 패킷이 없습니다',
-  'table.emptyDesc': '실시간 캡처를 시작하거나 PCAP / PCAPNG 파일을 열어 분석을 시작하세요. 브라우저 창에 캡처 파일을 드래그 앤 드롭해도 바로 열립니다.',
+  'table.emptyDesc': '로컬 PCAP / PCAPNG 파일을 디스크에서 직접 열거나, 표준 입력(예: tcpdump -U -w - | wireremora -) 또는 실시간 캡처로 분석을 시작하세요.',
   'table.startLiveBtn': '실시간 캡처 시작',
-  'table.openFileBtn': 'PCAP 파일 열기',
+  'table.openFileBtn': '로컬 파일 열기',
   'table.colMarkTitle': '패킷 마커 (단축키 M)',
   'table.markAdd': '패킷 마커 표시 (M)',
   'table.markRemove': '마커 해제 (M)',
@@ -483,6 +501,9 @@ const ko: Record<I18nKey, string> = {
   'sessions.deltaTitle': '세션 내 직전 패킷과의 시간 간격 (Δ)',
   'sessions.elapsedTitle': '세션 시작 기준 경과 시간 (전체 캡처 기준: +{sec}s)',
   'sessions.selectPrompt': '왼쪽에서 세션을 선택하여 연결 흐름을 확인하세요.',
+  'sessions.showingEvents': '전체 {total}개 중 {loaded}개 표시 중',
+  'sessions.loadMoreEvents': '프레임 더 불러오기 ({remaining}개 남음)',
+  'sessions.loadingMore': '불러오는 중...',
 
   // FollowStreamModal
   'stream.title': 'Follow Stream — Session #S{id}',
@@ -490,6 +511,8 @@ const ko: Record<I18nKey, string> = {
   'stream.dirAll': '전체 방향',
   'stream.copyAll': '전체 복사',
   'stream.empty': '표시할 스트림 페이로드가 없습니다.',
+  'stream.showingChunks': '총 {total}개 청크 중 {loaded}개 로드됨',
+  'stream.loadMoreChunks': '청크 더 불러오기 ({remaining}개 남음)',
 
   // SearchView
   'search.placeholderText': '패킷 메시지/페이로드 검색 (히스토리 ↑)',
@@ -530,12 +553,13 @@ const ko: Record<I18nKey, string> = {
   'analytics.clickFilterAnomalies': '클릭하여 이상 패킷 필터링',
   'analytics.healthyTraffic': '정상 트래픽',
   'analytics.ioTitle': '시간별 패킷 I/O 분포 (이상 패킷 스파이크 표시)',
+  'analytics.ioLegendPackets': '패킷',
+  'analytics.ioLegendAnomalies': '이상 패킷',
+  'analytics.ioPeak': '최대 {count}건',
   'analytics.protoTitle': '프로토콜 분포 (클릭하여 필터링)',
+  'analytics.protoHeaderMeta': '비율 / 패킷 / 볼륨',
   'analytics.topTalkersTitle': 'Top Talkers (IP 클릭 시 필터링)',
   'analytics.statesAnomaliesTitle': '세션 상태 & 이상 패킷 요약',
-
-  // Drag & Drop
-  'drop.message': '여기에 .pcap / .pcapng 파일을 드롭하여 분석',
 };
 
 const DICTS: Record<Lang, Record<I18nKey, string>> = { en, ko };

@@ -3,10 +3,11 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -34,10 +35,30 @@ func New(st *store.Store, uiFS fs.FS) *Server {
 	return s
 }
 
-// Handler returns the root http.Handler with CORS headers for local dev.
+func isLocalOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// Handler returns the root http.Handler with localhost-only CORS protection.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			if !isLocalOrigin(origin) {
+				writeErr(w, http.StatusForbidden, "cross-origin requests from non-local origins are forbidden")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 		if r.Method == http.MethodOptions {
@@ -54,10 +75,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/capture/start", s.handleCaptureStart)
 	s.mux.HandleFunc("POST /api/capture/stop", s.handleCaptureStop)
 	s.mux.HandleFunc("POST /api/clear", s.handleClear)
-	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
+	s.mux.HandleFunc("POST /api/open", s.handleOpenLocalFile)
+	s.mux.HandleFunc("POST /api/fs/pick", s.handleFSPick)
 	s.mux.HandleFunc("GET /api/export.pcap", s.handleExport)
 	s.mux.HandleFunc("GET /api/export.pcapng", s.handleExport)
 	s.mux.HandleFunc("GET /api/packets", s.handlePackets)
+	s.mux.HandleFunc("GET /api/packets/locate", s.handlePacketLocate)
 	s.mux.HandleFunc("GET /api/packets/{id}", s.handlePacketDetail)
 	s.mux.HandleFunc("GET /api/packets/{id}/deep", s.handlePacketDeep)
 	s.mux.HandleFunc("POST /api/packets/{id}/mark", s.handlePacketMark)
@@ -117,45 +140,42 @@ func (s *Server) handleClear(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.Status())
 }
 
-func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	const maxSize = 256 << 20 // 256 MB
-	r.Body = http.MaxBytesReader(w, r.Body, maxSize)
-
-	var reader io.Reader
-	fileName := "uploaded.pcap"
-
-	ct := r.Header.Get("Content-Type")
-	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
-			writeErr(w, http.StatusBadRequest, "parse multipart failed: "+err.Error())
-			return
-		}
-		file, header, err := r.FormFile("file")
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "missing form field 'file': "+err.Error())
-			return
-		}
-		defer file.Close()
-		reader = file
-		if header != nil && header.Filename != "" {
-			fileName = header.Filename
-		}
-	} else {
-		if fn := r.URL.Query().Get("name"); fn != "" {
-			fileName = fn
-		}
-		reader = r.Body
+func (s *Server) handleOpenLocalFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
 	}
-
-	count, err := s.store.LoadPCAPStream(reader, fileName)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+	resolved, err := expandLocalPath(req.Path)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "failed to parse pcap/pcapng: "+err.Error())
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	count, err := s.store.LoadPCAPFile(resolved)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "failed to open local pcap/pcapng: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"loaded": count,
-		"name":   fileName,
+		"name":   filepath.Base(resolved),
+		"path":   resolved,
 		"status": s.store.Status(),
+	})
+}
+
+func (s *Server) handleFSPick(w http.ResponseWriter, r *http.Request) {
+	selected, cancelled, supported, err := pickLocalFileDialog(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":      selected,
+		"cancelled": cancelled,
+		"supported": supported,
 	})
 }
 
@@ -173,16 +193,11 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	data, err := s.store.ExportCapture(q.Get("filter"), sessionID, format)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	filename := sanitizeExportFilename(rawName, format)
 	w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	_ = s.store.WriteExport(w, q.Get("filter"), sessionID, format)
 }
 
 func sanitizeExportFilename(name, format string) string {
@@ -223,6 +238,35 @@ func (s *Server) handlePackets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePacketLocate(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	targetID, err := strconv.Atoi(q.Get("id"))
+	if err != nil || targetID < 1 {
+		writeErr(w, http.StatusBadRequest, "invalid packet id")
+		return
+	}
+	sessionID, _ := strconv.Atoi(q.Get("session"))
+	anomaly := q.Get("anomaly") == "1" || q.Get("anomaly") == "true"
+	marked := q.Get("marked") == "1" || q.Get("marked") == "true"
+
+	idx, found, err := s.store.LocatePacket(store.PacketQuery{
+		FilterExpr: q.Get("filter"),
+		SessionID:  sessionID,
+		Protocol:   q.Get("protocol"),
+		Anomaly:    anomaly,
+		Marked:     marked,
+	}, targetID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"packetId": targetID,
+		"index":    idx,
+		"found":    found,
+	})
 }
 
 func (s *Server) handlePacketDetail(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +337,12 @@ func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid session id")
 		return
 	}
-	det := s.store.GetSession(id)
+	q := r.URL.Query()
+	evOff, _ := strconv.Atoi(q.Get("eventOffset"))
+	evLim, _ := strconv.Atoi(q.Get("eventLimit"))
+	chOff, _ := strconv.Atoi(q.Get("chunkOffset"))
+	chLim, _ := strconv.Atoi(q.Get("chunkLimit"))
+	det := s.store.GetSessionPaged(id, evOff, evLim, chOff, chLim)
 	if det == nil {
 		writeErr(w, http.StatusNotFound, "session not found")
 		return

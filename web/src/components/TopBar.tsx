@@ -26,12 +26,12 @@ interface TopBarProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
   onRefresh: () => void;
-  onUploadFile: (file: File) => void;
+  onOpenLocalFile: () => void;
+  pickingLocalFile?: boolean;
   onNotify: (msg: string) => void;
   filterExpr: string;
   sessionFilter: number | null;
   liveModalSignal: number;
-  filePickerSignal: number;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -41,17 +41,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
   onTabChange,
   onRefresh,
-  onUploadFile,
+  onOpenLocalFile,
+  pickingLocalFile = false,
   onNotify,
   filterExpr,
   sessionFilter,
   liveModalSignal,
-  filePickerSignal,
   theme,
   onToggleTheme,
 }) => {
   const { lang, toggleLang, t } = useI18n();
-  const fileRef = useRef<HTMLInputElement>(null);
   const saveMenuRef = useRef<HTMLDivElement>(null);
   const [showSaveMenu, setShowSaveMenu] = useState(false);
   const [showLiveModal, setShowLiveModal] = useState(false);
@@ -86,12 +85,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveModalSignal]);
-
-  useEffect(() => {
-    if (filePickerSignal > 0) {
-      fileRef.current?.click();
-    }
-  }, [filePickerSignal]);
 
   useEffect(() => {
     if (!showSaveMenu) return;
@@ -152,7 +145,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         showSaveFilePicker?: (opts: {
           suggestedName?: string;
         }) => Promise<{
-          createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
+          createWritable: () => Promise<
+            WritableStream<Uint8Array> & {
+              write: (data: Blob) => Promise<void>;
+              close: () => Promise<void>;
+            }
+          >;
           name?: string;
         }>;
       }
@@ -171,10 +169,14 @@ export const TopBar: React.FC<TopBarProps> = ({
         const url = api.exportUrl(filterExpr, sessionFilter, chosenName, actualFmt);
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blob = await res.blob();
         const writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
+        if (res.body && typeof res.body.pipeTo === 'function') {
+          await res.body.pipeTo(writable);
+        } else {
+          const blob = await res.blob();
+          await writable.write(blob);
+          await writable.close();
+        }
         onNotify(
           t('toast.saved', {
             name: chosenName,
@@ -216,6 +218,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               {isLive && (
                 <span className="badge badge-red" style={{ marginLeft: 4 }}>
                   <span className="live-dot" /> LIVE {status?.live.interface}
+                </span>
+              )}
+              {status?.truncated && (
+                <span
+                  className="badge badge-amber"
+                  style={{ marginLeft: 4 }}
+                  title={t('topbar.truncatedTitle', { max: (status.maxPackets ?? 0).toLocaleString() })}
+                >
+                  {t('topbar.truncatedBadge')}
                 </span>
               )}
             </div>
@@ -279,20 +290,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
 
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".pcap,.pcapng,.cap"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) onUploadFile(f);
-              e.target.value = '';
-            }}
-          />
           <button
             className="btn btn-icon"
-            onClick={() => fileRef.current?.click()}
+            onClick={onOpenLocalFile}
+            disabled={pickingLocalFile}
             title={t('topbar.openFile')}
             aria-label={t('topbar.openFile')}
           >

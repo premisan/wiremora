@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronUp, Layers, UploadCloud } from 'lucide-react';
+import { ChevronUp, Layers, Loader2 } from 'lucide-react';
 import { api, protocolColor } from './api';
 import { useI18n } from './i18n';
 import { AnalyticsView } from './components/AnalyticsView';
@@ -21,6 +21,9 @@ import type {
   SearchState,
   SessionInfo,
 } from './types';
+
+const PAGE_SIZE = 500;
+const MAX_CACHED_PAGES = 50; // Keeps up to 25,000 rows in browser LRU cache regardless of capture size
 
 const INITIAL_SEARCH_STATE: SearchState = {
   query: '',
@@ -92,8 +95,13 @@ export const App: React.FC = () => {
   );
   const [status, setStatus] = useState<EngineStatus | null>(null);
 
-  // Packet list & filters
-  const [packets, setPackets] = useState<PacketSummary[]>([]);
+  // Windowed LRU page cache for unlimited packet counts (1M+ rows)
+  const pageCacheRef = useRef<Map<number, PacketSummary[]>>(new Map());
+  const inFlightPagesRef = useRef<Set<number>>(new Set());
+  const queryEpochRef = useRef<number>(0);
+  const visibleRangeRef = useRef<{ start: number; end: number }>({ start: 0, end: 100 });
+  const [, setCacheVersion] = useState(0);
+
   const [matchedCount, setMatchedCount] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
   const [filterExpr, setFilterExpr] = useState(initialView.filterExpr || '');
@@ -105,13 +113,19 @@ export const App: React.FC = () => {
 
   // Selected packet & highlights
   const [selectedPacketId, setSelectedPacketId] = useState<number | null>(initialView.selectedPacketId ?? null);
-  const [pendingScrollId, setPendingScrollId] = useState<number | null>(null);
+  const selectedPacketIdRef = useRef<number | null>(selectedPacketId);
+  selectedPacketIdRef.current = selectedPacketId;
+  const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
+  const [pendingScrollIndex, setPendingScrollIndex] = useState<number | null>(null);
+  const prePinRowIndexRef = useRef<number | null>(null);
+  const pendingUnpinFallbackRef = useRef(false);
+  const hasMountedFilterEffectRef = useRef(false);
   const [packetDetail, setPacketDetail] = useState<PacketDetail | null>(null);
   const [highlightRange, setHighlightRange] = useState<{ offset: number; length: number } | null>(null);
   const [searchSpans, setSearchSpans] = useState<SearchSpan[]>([]);
   const [searchHighlightQuery, setSearchHighlightQuery] = useState('');
 
-  // Lifted message search state (persists across tab switches & browser refresh!)
+  // Lifted message search state
   const [searchState, setSearchState] = useState<SearchState>(() => ({
     ...INITIAL_SEARCH_STATE,
     query: initialView.searchQuery || '',
@@ -128,11 +142,14 @@ export const App: React.FC = () => {
   const [followSessionId, setFollowSessionId] = useState<number | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
 
-  // Signals to trigger TopBar modals/file picker from empty state
-  const [liveModalSignal, setLiveModalSignal] = useState(0);
-  const [filePickerSignal, setFilePickerSignal] = useState(0);
+  // Native OS local file picker & direct-from-disk loading state
+  const [pickingLocalFile, setPickingLocalFile] = useState(false);
+  const [openingFile, setOpeningFile] = useState<string | null>(null);
 
-  // Theme state (persisted in localStorage, defaults to system preference)
+  // Signal to trigger TopBar live modal from empty state
+  const [liveModalSignal, setLiveModalSignal] = useState(0);
+
+  // Theme state
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('wireremora.theme');
     if (saved === 'light' || saved === 'dark') return saved;
@@ -149,7 +166,7 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
-  // Bottom inspector pane resize & minimize state (persisted in localStorage)
+  // Bottom inspector pane resize & minimize state
   const [inspectorHeight, setInspectorHeight] = useState<number>(() => {
     const saved = Number(localStorage.getItem('wireremora.inspectorHeight'));
     return Number.isFinite(saved) && saved >= 140 && saved <= 900 ? saved : 300;
@@ -229,66 +246,212 @@ export const App: React.FC = () => {
     window.addEventListener('pointerup', onUp);
   };
 
-  // Drag & drop upload state & toast
-  const [dragging, setDragging] = useState(false);
+  // Toast notification state
   const [toast, setToast] = useState('');
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3200);
+    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3400);
   }, []);
 
-  const packetReqSeqRef = useRef(0);
-
-  const refreshPackets = useCallback(async () => {
-    const seq = ++packetReqSeqRef.current;
-    try {
-      const res = await api.getPackets({
-        filter: filterExpr,
-        session: sessionFilter,
-        protocol: protocolFilter,
-        anomaly: anomalyOnly,
-        marked: markedOnly,
-        limit: 5000,
-      });
-      if (seq !== packetReqSeqRef.current) return;
-      setPackets(res.packets || []);
-      setMatchedCount(res.matched);
-      setTotalCount(res.total);
-      setFilterError('');
-    } catch (e) {
-      if (seq !== packetReqSeqRef.current) return;
-      setFilterError(e instanceof Error ? e.message : t('toast.unknownError'));
+  // Store a page in LRU cache (evicts oldest page beyond MAX_CACHED_PAGES)
+  const storePage = useCallback((pageIdx: number, rows: PacketSummary[]) => {
+    const cache = pageCacheRef.current;
+    cache.delete(pageIdx);
+    cache.set(pageIdx, rows);
+    while (cache.size > MAX_CACHED_PAGES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
     }
-  }, [filterExpr, sessionFilter, protocolFilter, anomalyOnly, markedOnly]);
+    setCacheVersion((v) => v + 1);
+  }, []);
 
-  const refreshAll = useCallback(async () => {
-    try {
-      const [st, sess, ana] = await Promise.all([
-        api.getStatus(),
-        api.getSessions(),
-        api.getAnalytics(),
-      ]);
-      setStatus(st);
-      setSessions(sess);
-      setAnalytics(ana);
-    } catch {
-      // ignore transient errors
+  const fetchPage = useCallback(
+    async (pageIdx: number, epoch: number, force = false): Promise<{ matched: number; total: number } | null> => {
+      if (pageIdx < 0) return null;
+      if (!force && (pageCacheRef.current.has(pageIdx) || inFlightPagesRef.current.has(pageIdx))) {
+        return null;
+      }
+      inFlightPagesRef.current.add(pageIdx);
+      try {
+        const res = await api.getPackets({
+          filter: filterExpr,
+          session: sessionFilter,
+          protocol: protocolFilter,
+          anomaly: anomalyOnly,
+          marked: markedOnly,
+          offset: pageIdx * PAGE_SIZE,
+          limit: PAGE_SIZE,
+        });
+        if (epoch !== queryEpochRef.current) return null;
+        setMatchedCount(res.matched);
+        setTotalCount(res.total);
+        setFilterError('');
+        storePage(pageIdx, res.packets || []);
+        return { matched: res.matched, total: res.total };
+      } catch (e) {
+        if (epoch !== queryEpochRef.current) return null;
+        setFilterError(e instanceof Error ? e.message : t('toast.unknownError'));
+        return null;
+      } finally {
+        inFlightPagesRef.current.delete(pageIdx);
+      }
+    },
+    [filterExpr, sessionFilter, protocolFilter, anomalyOnly, markedOnly, storePage, t],
+  );
+
+  // Full packet cache reset (when filter/session changes or capture resets).
+  // When anchorScroll is true, anchors scroll to the currently selected packet (or pre-pin scroll fallback).
+  const resetAndFetchPackets = useCallback(
+    async (anchorScroll = false) => {
+      const epoch = ++queryEpochRef.current;
+      pageCacheRef.current.clear();
+      inFlightPagesRef.current.clear();
+      setCacheVersion((v) => v + 1);
+
+      let anchorIdx: number | null = null;
+      const selId = selectedPacketIdRef.current;
+
+      if (selId !== null) {
+        try {
+          const loc = await api.locatePacket({
+            id: selId,
+            filter: filterExpr,
+            session: sessionFilter,
+            protocol: protocolFilter,
+            anomaly: anomalyOnly,
+            marked: markedOnly,
+          });
+          if (epoch !== queryEpochRef.current) return;
+          if (loc.found && loc.index >= 0) {
+            anchorIdx = loc.index;
+            setSelectedRowIndex(loc.index);
+            pendingUnpinFallbackRef.current = false;
+            if (sessionFilter === null) {
+              prePinRowIndexRef.current = null;
+            }
+          } else {
+            setSelectedRowIndex(null);
+          }
+        } catch {
+          if (epoch !== queryEpochRef.current) return;
+        }
+      }
+
+      if (anchorIdx === null && pendingUnpinFallbackRef.current) {
+        pendingUnpinFallbackRef.current = false;
+        if (prePinRowIndexRef.current !== null) {
+          anchorIdx = prePinRowIndexRef.current;
+          prePinRowIndexRef.current = null;
+        }
+      }
+
+      let startPage = 0;
+      let scrollTarget: number | null = null;
+      if (anchorIdx !== null) {
+        startPage = Math.max(0, Math.floor(anchorIdx / PAGE_SIZE));
+        visibleRangeRef.current = { start: Math.max(0, anchorIdx - 25), end: anchorIdx + 75 };
+        if (anchorScroll) {
+          scrollTarget = anchorIdx;
+        }
+      } else if (anchorScroll) {
+        startPage = 0;
+        visibleRangeRef.current = { start: 0, end: 100 };
+        scrollTarget = 0;
+      } else {
+        startPage = Math.max(0, Math.floor(visibleRangeRef.current.start / PAGE_SIZE));
+      }
+
+      const res = await fetchPage(startPage, epoch, true);
+      if (epoch !== queryEpochRef.current) return;
+
+      if (startPage > 0) {
+        fetchPage(startPage - 1, epoch);
+      }
+      if (res && (startPage + 1) * PAGE_SIZE < res.matched) {
+        fetchPage(startPage + 1, epoch);
+      }
+
+      if (anchorScroll && scrollTarget !== null && res && res.matched > 0) {
+        const clamped = Math.min(scrollTarget, res.matched - 1);
+        setPendingScrollIndex(clamped);
+      }
+    },
+    [filterExpr, sessionFilter, protocolFilter, anomalyOnly, markedOnly, fetchPage],
+  );
+
+  // Lightweight live refresh (updates counts + currently visible pages & tail page without wiping cache)
+  const refreshLivePackets = useCallback(async () => {
+    const epoch = queryEpochRef.current;
+    const { start, end } = visibleRangeRef.current;
+    const pStart = Math.max(0, Math.floor(start / PAGE_SIZE));
+    const pEnd = Math.max(pStart, Math.floor(Math.max(0, end - 1) / PAGE_SIZE));
+    for (let p = pStart; p <= pEnd; p++) {
+      await fetchPage(p, epoch, true);
     }
-    await refreshPackets();
-  }, [refreshPackets]);
+  }, [fetchPage]);
 
-  // Dynamic autocomplete hints derived from current sessions & analytics
+  const refreshAll = useCallback(
+    async (liveIncremental = false) => {
+      try {
+        const [st, sess, ana] = await Promise.all([
+          api.getStatus(),
+          api.getSessions(),
+          api.getAnalytics(),
+        ]);
+        setStatus(st);
+        setSessions(sess);
+        setAnalytics(ana);
+      } catch {
+        // ignore transient errors
+      }
+      if (liveIncremental) {
+        await refreshLivePackets();
+      } else {
+        await resetAndFetchPackets(false);
+      }
+    },
+    [refreshLivePackets, resetAndFetchPackets],
+  );
+
+  const getRow = useCallback((rowIndex: number): PacketSummary | undefined => {
+    const pageIdx = Math.floor(rowIndex / PAGE_SIZE);
+    const rows = pageCacheRef.current.get(pageIdx);
+    if (!rows) return undefined;
+    return rows[rowIndex - pageIdx * PAGE_SIZE];
+  }, []);
+
+  const handleVisibleRangeChange = useCallback(
+    (startIdx: number, endIdx: number) => {
+      visibleRangeRef.current = { start: startIdx, end: endIdx };
+      const epoch = queryEpochRef.current;
+      const firstPage = Math.max(0, Math.floor(startIdx / PAGE_SIZE));
+      const lastPage = Math.max(firstPage, Math.floor(Math.max(0, endIdx - 1) / PAGE_SIZE));
+      const maxPage = Math.max(0, Math.floor(Math.max(0, matchedCount - 1) / PAGE_SIZE));
+
+      for (let p = firstPage; p <= lastPage; p++) {
+        fetchPage(p, epoch);
+      }
+      // Prefetch 1 adjacent page ahead for zero-flicker fast scrolling
+      if (lastPage + 1 <= maxPage) {
+        fetchPage(lastPage + 1, epoch);
+      }
+    },
+    [fetchPage, matchedCount],
+  );
+
+  // Dynamic autocomplete hints
   const dynamicHints = useMemo<FilterDynamicHints>(() => {
     const ipSet = new Set<string>();
     const portSet = new Set<number>();
     const hostSet = new Set<string>();
     const sessionIds: number[] = [];
 
-    for (const t of analytics?.topTalkers || []) {
-      if (t.ip) ipSet.add(t.ip);
+    for (const tk of analytics?.topTalkers || []) {
+      if (tk.ip) ipSet.add(tk.ip);
     }
-    for (const s of sessions) {
+    for (const s of sessions.slice(0, 500)) {
       sessionIds.push(s.id);
       if (s.clientIp) ipSet.add(s.clientIp);
       if (s.serverIp) ipSet.add(s.serverIp);
@@ -307,11 +470,10 @@ export const App: React.FC = () => {
     };
   }, [sessions, analytics]);
 
-  // Always point to the latest refreshAll so the single persistent SSE connection never tears down on filter changes
   const refreshAllRef = useRef(refreshAll);
   refreshAllRef.current = refreshAll;
 
-  // Persist view state (tab, selected packet/session, filters, search query) across browser refreshes
+  // Persist view state across browser refreshes
   useEffect(() => {
     try {
       const payload: PersistedViewState = {
@@ -344,7 +506,7 @@ export const App: React.FC = () => {
         document.title = 'WireRemora — Web Packet & Session Analyzer';
       }
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [
     activeTab,
@@ -363,9 +525,9 @@ export const App: React.FC = () => {
     searchState.searchedMode,
   ]);
 
-  // Initial load once on mount (+ restore active search hits if page was refreshed on a searched query)
+  // Initial load once on mount
   useEffect(() => {
-    refreshAllRef.current();
+    refreshAllRef.current(false);
     if (initialView.searchedQuery) {
       const q = initialView.searchedQuery;
       const mode = initialView.searchedMode || 'text';
@@ -379,18 +541,20 @@ export const App: React.FC = () => {
             hits: res.hits || [],
           }));
         })
-        .catch(() => {
-          // ignore
-        });
+        .catch(() => {});
     }
   }, [initialView]);
 
-  // Re-query packets whenever filters change
+  // Re-query packets whenever filters or session pin change, anchoring to selected packet
   useEffect(() => {
-    refreshPackets();
-  }, [refreshPackets]);
+    if (!hasMountedFilterEffectRef.current) {
+      hasMountedFilterEffectRef.current = true;
+      return;
+    }
+    resetAndFetchPackets(true);
+  }, [resetAndFetchPackets]);
 
-  // Load selected packet detail
+  // Load selected packet detail on demand
   useEffect(() => {
     if (!selectedPacketId) {
       setPacketDetail(null);
@@ -410,14 +574,14 @@ export const App: React.FC = () => {
     };
   }, [selectedPacketId]);
 
-  // Real-time SSE live event subscription (single persistent connection)
+  // Single persistent SSE connection
   const refreshTimerRef = useRef<number | null>(null);
   const scheduleRefresh = useCallback(() => {
     if (refreshTimerRef.current !== null) return;
     refreshTimerRef.current = window.setTimeout(() => {
       refreshTimerRef.current = null;
-      refreshAllRef.current();
-    }, 280);
+      refreshAllRef.current(true);
+    }, 320);
   }, []);
 
   useEffect(() => {
@@ -433,25 +597,29 @@ export const App: React.FC = () => {
       scheduleRefresh();
     });
     es.addEventListener('reset', () => {
+      selectedPacketIdRef.current = null;
+      prePinRowIndexRef.current = null;
+      pendingUnpinFallbackRef.current = false;
       setSelectedPacketId(null);
+      setSelectedRowIndex(null);
       setSelectedSessionId(null);
       setPacketDetail(null);
       setSearchSpans([]);
       setSearchHighlightQuery('');
       setMarkedOnly(false);
+      visibleRangeRef.current = { start: 0, end: 100 };
       try {
         sessionStorage.removeItem(PACKET_SCROLL_KEY);
       } catch {
         // ignore
       }
-      // Reset search results only when the underlying capture itself is cleared/replaced
       setSearchState((prev) => ({
         ...prev,
         hits: [],
         searchedQuery: '',
         error: '',
       }));
-      refreshAllRef.current();
+      refreshAllRef.current(false);
     });
     return () => {
       es.close();
@@ -467,11 +635,17 @@ export const App: React.FC = () => {
       try {
         const res = await api.setPacketMark(id, { marked, note });
         setStatus(res.status);
-        setPackets((prev) =>
-          prev.map((p) =>
-            p.id === id ? { ...p, marked: res.packet.marked, markNote: res.packet.markNote } : p,
-          ),
-        );
+        // Patch cached pages in-place
+        for (const [pageIdx, rows] of pageCacheRef.current.entries()) {
+          const idx = rows.findIndex((p) => p.id === id);
+          if (idx >= 0) {
+            const nextRows = [...rows];
+            nextRows[idx] = { ...nextRows[idx], marked: res.packet.marked, markNote: res.packet.markNote };
+            pageCacheRef.current.set(pageIdx, nextRows);
+            setCacheVersion((v) => v + 1);
+            break;
+          }
+        }
         setPacketDetail((prev) =>
           prev && prev.id === id
             ? { ...prev, marked: res.packet.marked, markNote: res.packet.markNote }
@@ -484,16 +658,16 @@ export const App: React.FC = () => {
           ),
         }));
         if (markedOnly && !res.packet.marked) {
-          refreshPackets();
+          resetAndFetchPackets();
         }
       } catch (e) {
         showToast(e instanceof Error ? e.message : t('toast.markFailed'));
       }
     },
-    [markedOnly, refreshPackets, showToast, t],
+    [markedOnly, resetAndFetchPackets, showToast, t],
   );
 
-  // Keyboard navigation (ArrowUp/ArrowDown) and marker shortcut (M) in Packets tab
+  // Keyboard navigation across paged rows + M shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (activeTab !== 'packets') return;
@@ -508,60 +682,122 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (packets.length === 0) return;
+      if (matchedCount === 0) return;
 
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        const curIdx = packets.findIndex((p) => p.id === selectedPacketId);
-        if (e.key === 'ArrowDown') {
-          const next = curIdx < 0 ? 0 : Math.min(packets.length - 1, curIdx + 1);
-          setSelectedPacketId(packets[next].id);
+        const curIdx = selectedRowIndex ?? -1;
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? curIdx < 0
+              ? 0
+              : Math.min(matchedCount - 1, curIdx + 1)
+            : curIdx <= 0
+              ? 0
+              : curIdx - 1;
+        setSelectedRowIndex(nextIdx);
+        const row = getRow(nextIdx);
+        if (row) {
+          setSelectedPacketId(row.id);
         } else {
-          const prev = curIdx <= 0 ? 0 : curIdx - 1;
-          setSelectedPacketId(packets[prev].id);
+          const targetPage = Math.floor(nextIdx / PAGE_SIZE);
+          fetchPage(targetPage, queryEpochRef.current).then(() => {
+            const loaded = getRow(nextIdx);
+            if (loaded) setSelectedPacketId(loaded.id);
+          });
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, packets, selectedPacketId, handleUpdateMark]);
+  }, [activeTab, matchedCount, selectedPacketId, selectedRowIndex, getRow, fetchPage, handleUpdateMark]);
 
-  const handleUploadFile = async (file: File) => {
+  const handleOpenLocalFile = async (filePath: string) => {
+    setOpeningFile(filePath);
     try {
-      const res = await api.uploadFile(file);
+      const res = await api.openLocalFile(filePath);
+      setOpeningFile(null);
       showToast(t('toast.fileLoaded', { name: res.name, count: res.loaded.toLocaleString() }));
       setActiveTab('packets');
+      prePinRowIndexRef.current = null;
+      pendingUnpinFallbackRef.current = false;
       setSessionFilter(null);
       setFilterExpr('');
       setProtocolFilter('');
       setAnomalyOnly(false);
       setMarkedOnly(false);
-      await refreshAll();
+      visibleRangeRef.current = { start: 0, end: 100 };
       if (res.loaded > 0) {
+        selectedPacketIdRef.current = 1;
         setSelectedPacketId(1);
-        setPendingScrollId(1);
+        setSelectedRowIndex(0);
+        setPendingScrollIndex(0);
       }
+      await refreshAll(false);
     } catch (e) {
+      setOpeningFile(null);
       showToast(t('toast.fileError', { err: e instanceof Error ? e.message : t('toast.unknownError') }));
     }
   };
 
-  const handleJumpToPacket = (packetId: number, spans: SearchSpan[] = [], hlQuery = '') => {
-    const hasFilters = Boolean(filterExpr || protocolFilter || anomalyOnly || markedOnly || sessionFilter);
-    const currentlyVisible = packets.some((p) => p.id === packetId);
-    if (hasFilters && !currentlyVisible) {
-      setFilterExpr('');
-      setProtocolFilter('');
-      setAnomalyOnly(false);
-      setMarkedOnly(false);
-      setSessionFilter(null);
-      showToast(t('toast.filterClearedForJump', { id: packetId }));
+  const handlePickAndOpenLocalFile = async () => {
+    if (pickingLocalFile || openingFile) return;
+    setPickingLocalFile(true);
+    try {
+      const res = await api.pickLocalFile();
+      setPickingLocalFile(false);
+      if (!res.supported) {
+        showToast(t('localFile.nativeUnsupported'));
+        return;
+      }
+      if (res.cancelled || !res.path) return;
+      await handleOpenLocalFile(res.path);
+    } catch (e) {
+      setPickingLocalFile(false);
+      showToast(t('toast.fileError', { err: e instanceof Error ? e.message : t('toast.unknownError') }));
     }
+  };
+
+  // Locate and jump directly to ANY packet ID (even #950,000 in a 2GB capture!)
+  const handleJumpToPacket = async (packetId: number, spans: SearchSpan[] = [], hlQuery = '') => {
     setActiveTab('packets');
+    selectedPacketIdRef.current = packetId;
     setSelectedPacketId(packetId);
-    setPendingScrollId(packetId);
     setSearchSpans(spans);
     setSearchHighlightQuery(hlQuery);
+
+    const hasFilters = Boolean(filterExpr || protocolFilter || anomalyOnly || markedOnly || sessionFilter);
+    try {
+      const loc = await api.locatePacket({
+        id: packetId,
+        filter: filterExpr,
+        session: sessionFilter,
+        protocol: protocolFilter,
+        anomaly: anomalyOnly,
+        marked: markedOnly,
+      });
+      if (loc.found && loc.index >= 0) {
+        setSelectedRowIndex(loc.index);
+        setPendingScrollIndex(loc.index);
+        fetchPage(Math.floor(loc.index / PAGE_SIZE), queryEpochRef.current);
+        return;
+      }
+      if (hasFilters) {
+        setFilterExpr('');
+        setProtocolFilter('');
+        setAnomalyOnly(false);
+        setMarkedOnly(false);
+        setSessionFilter(null);
+        showToast(t('toast.filterClearedForJump', { id: packetId }));
+        const idx = Math.max(0, packetId - 1);
+        setSelectedRowIndex(idx);
+        setPendingScrollIndex(idx);
+      }
+    } catch {
+      const idx = Math.max(0, packetId - 1);
+      setSelectedRowIndex(idx);
+      setPendingScrollIndex(idx);
+    }
   };
 
   const handleStepMark = (dir: 'prev' | 'next') => {
@@ -585,8 +821,22 @@ export const App: React.FC = () => {
     setActiveTab('sessions');
   };
 
+  const updateSessionFilter = useCallback(
+    (next: number | null) => {
+      if (sessionFilter === null && next !== null) {
+        const { start, end } = visibleRangeRef.current;
+        prePinRowIndexRef.current = Math.max(0, Math.floor((start + end) / 2));
+        pendingUnpinFallbackRef.current = false;
+      } else if (sessionFilter !== null && next === null) {
+        pendingUnpinFallbackRef.current = true;
+      }
+      setSessionFilter(next);
+    },
+    [sessionFilter],
+  );
+
   const handleFilterBySession = (sessionId: number) => {
-    setSessionFilter(sessionId);
+    updateSessionFilter(sessionId);
     setActiveTab('packets');
   };
 
@@ -600,40 +850,45 @@ export const App: React.FC = () => {
   };
 
   const handlePendingScrollDone = useCallback(() => {
-    setPendingScrollId(null);
+    setPendingScrollIndex(null);
   }, []);
 
   return (
-    <div
-      className="app-shell"
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragging(false);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragging(false);
-        const f = e.dataTransfer.files?.[0];
-        if (f) handleUploadFile(f);
-      }}
-    >
+    <div className="app-shell">
       <TopBar
         status={status}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onRefresh={refreshAll}
-        onUploadFile={handleUploadFile}
+        onRefresh={() => refreshAll(false)}
+        onOpenLocalFile={handlePickAndOpenLocalFile}
+        pickingLocalFile={pickingLocalFile}
         onNotify={showToast}
         filterExpr={filterExpr}
         sessionFilter={sessionFilter}
         liveModalSignal={liveModalSignal}
-        filePickerSignal={filePickerSignal}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
       />
+
+      {openingFile && (
+        <div
+          style={{
+            background: 'var(--bg-2)',
+            borderBottom: '1px solid var(--border)',
+            padding: '6px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 12,
+          }}
+        >
+          <Loader2 size={14} color="var(--accent)" />
+          <span style={{ color: 'var(--text-2)' }}>{t('localFile.indexingBanner')}</span>
+          <span className="mono" style={{ fontWeight: 600, color: 'var(--text-0)' }}>
+            {openingFile}
+          </span>
+        </div>
+      )}
 
       {activeTab === 'packets' && (
         <FilterBar
@@ -649,7 +904,7 @@ export const App: React.FC = () => {
           onPrevMark={() => handleStepMark('prev')}
           onNextMark={() => handleStepMark('next')}
           sessionFilter={sessionFilter}
-          onClearSessionFilter={() => setSessionFilter(null)}
+          onClearSessionFilter={() => updateSessionFilter(null)}
           matchedCount={matchedCount}
           totalCount={totalCount}
           filterError={filterError}
@@ -662,24 +917,29 @@ export const App: React.FC = () => {
           <div className="packets-workspace" ref={workspaceRef}>
             <div className="packet-table-pane">
               <PacketTable
-                packets={packets}
+                totalRows={matchedCount}
+                getRow={getRow}
                 selectedId={selectedPacketId}
+                selectedRowIndex={selectedRowIndex}
                 selectedSessionId={packetDetail?.sessionId}
                 relatedPacketId={packetDetail?.relatedPacket}
                 selectedRelationType={packetDetail?.relationType}
-                pendingScrollId={pendingScrollId}
+                pendingScrollIndex={pendingScrollIndex}
                 onPendingScrollDone={handlePendingScrollDone}
-                onSelectPacket={(id) => {
+                onVisibleRangeChange={handleVisibleRangeChange}
+                onSelectPacket={(id, rowIdx) => {
+                  selectedPacketIdRef.current = id;
                   setSelectedPacketId(id);
+                  setSelectedRowIndex(rowIdx);
                   setSearchSpans([]);
                   setSearchHighlightQuery('');
                 }}
                 onToggleMark={(id) => handleUpdateMark(id)}
-                onFilterSession={(sid) => setSessionFilter(sessionFilter === sid ? null : sid)}
+                onFilterSession={(sid) => updateSessionFilter(sessionFilter === sid ? null : sid)}
                 onOpenFollowStream={setFollowSessionId}
                 onOpenSessionFlow={handleOpenSessionFlow}
                 onOpenLiveCapture={() => setLiveModalSignal((n) => n + 1)}
-                onOpenFilePicker={() => setFilePickerSignal((n) => n + 1)}
+                onOpenFilePicker={handlePickAndOpenLocalFile}
               />
             </div>
 
@@ -819,13 +1079,6 @@ export const App: React.FC = () => {
         onClose={() => setFollowSessionId(null)}
         onJumpToPacket={(pid) => handleJumpToPacket(pid)}
       />
-
-      {dragging && (
-        <div className="drop-overlay">
-          <UploadCloud size={44} />
-          <div>{t('drop.message')}</div>
-        </div>
-      )}
 
       {toast && (
         <div

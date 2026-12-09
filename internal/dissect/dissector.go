@@ -12,8 +12,21 @@ import (
 	"github.com/premisan/wireremora/internal/pcapio"
 )
 
-// Dissect parses a RawPacket across link, network, transport, and application layers.
+// Dissect parses a RawPacket across all layers, building the full protocol tree
+// (used on-demand when inspecting an individual packet).
 func Dissect(id int, raw *pcapio.RawPacket) *Packet {
+	return dissectPacket(id, raw, true)
+}
+
+// DissectSummary parses a RawPacket for indexing, session tracking, and filtering
+// without allocating protocol Layer/Field trees or pinning Raw bytes in memory.
+func DissectSummary(id int, raw *pcapio.RawPacket) *Packet {
+	p := dissectPacket(id, raw, false)
+	p.Raw = nil
+	return p
+}
+
+func dissectPacket(id int, raw *pcapio.RawPacket, buildTree bool) *Packet {
 	p := &Packet{
 		ID:          id,
 		Timestamp:   raw.Timestamp,
@@ -24,18 +37,20 @@ func Dissect(id int, raw *pcapio.RawPacket) *Packet {
 		Raw:         raw.Data,
 	}
 
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Frame",
-		Summary: fmt.Sprintf("Frame %d: %d bytes on wire, %d bytes captured", id, raw.OriginalLen, raw.CaptureLen),
-		Offset:  0,
-		Length:  len(raw.Data),
-		Fields: []Field{
-			{Name: "Frame Number", Value: strconv.Itoa(id), Offset: 0, Length: len(raw.Data)},
-			{Name: "Capture Length", Value: fmt.Sprintf("%d bytes", raw.CaptureLen), Offset: 0, Length: len(raw.Data)},
-			{Name: "Wire Length", Value: fmt.Sprintf("%d bytes", raw.OriginalLen), Offset: 0, Length: len(raw.Data)},
-			{Name: "Link Type", Value: linkTypeName(raw.LinkType), Offset: 0, Length: len(raw.Data)},
-		},
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Frame",
+			Summary: fmt.Sprintf("Frame %d: %d bytes on wire, %d bytes captured", id, raw.OriginalLen, raw.CaptureLen),
+			Offset:  0,
+			Length:  len(raw.Data),
+			Fields: []Field{
+				{Name: "Frame Number", Value: strconv.Itoa(id), Offset: 0, Length: len(raw.Data)},
+				{Name: "Capture Length", Value: fmt.Sprintf("%d bytes", raw.CaptureLen), Offset: 0, Length: len(raw.Data)},
+				{Name: "Wire Length", Value: fmt.Sprintf("%d bytes", raw.OriginalLen), Offset: 0, Length: len(raw.Data)},
+				{Name: "Link Type", Value: linkTypeName(raw.LinkType), Offset: 0, Length: len(raw.Data)},
+			},
+		})
+	}
 
 	data := raw.Data
 	if len(data) == 0 {
@@ -52,40 +67,43 @@ func Dissect(id int, raw *pcapio.RawPacket) *Packet {
 			p.Info = "Truncated Ethernet frame"
 			return p
 		}
-		dstMAC := net.HardwareAddr(data[0:6]).String()
-		srcMAC := net.HardwareAddr(data[6:12]).String()
 		etherType = binary.BigEndian.Uint16(data[12:14])
-		p.SrcMAC = srcMAC
-		p.DstMAC = dstMAC
 		netOffset = 14
-
-		ethFields := []Field{
-			{Name: "Destination MAC", Value: dstMAC, Offset: 0, Length: 6},
-			{Name: "Source MAC", Value: srcMAC, Offset: 6, Length: 6},
-			{Name: "EtherType", Value: fmt.Sprintf("0x%04x (%s)", etherType, etherTypeName(etherType)), Offset: 12, Length: 2},
+		if buildTree {
+			dstMAC := net.HardwareAddr(data[0:6]).String()
+			srcMAC := net.HardwareAddr(data[6:12]).String()
+			p.SrcMAC = srcMAC
+			p.DstMAC = dstMAC
+			ethFields := []Field{
+				{Name: "Destination MAC", Value: dstMAC, Offset: 0, Length: 6},
+				{Name: "Source MAC", Value: srcMAC, Offset: 6, Length: 6},
+				{Name: "EtherType", Value: fmt.Sprintf("0x%04x (%s)", etherType, etherTypeName(etherType)), Offset: 12, Length: 2},
+			}
+			p.Layers = append(p.Layers, Layer{
+				Name:    "Ethernet II",
+				Summary: fmt.Sprintf("Src: %s, Dst: %s", srcMAC, dstMAC),
+				Offset:  0,
+				Length:  14,
+				Fields:  ethFields,
+			})
 		}
-		p.Layers = append(p.Layers, Layer{
-			Name:    "Ethernet II",
-			Summary: fmt.Sprintf("Src: %s, Dst: %s", srcMAC, dstMAC),
-			Offset:  0,
-			Length:  14,
-			Fields:  ethFields,
-		})
 
 		// Handle 802.1Q VLAN tag
 		if etherType == 0x8100 && len(data) >= 18 {
 			tci := binary.BigEndian.Uint16(data[14:16])
 			etherType = binary.BigEndian.Uint16(data[16:18])
-			p.Layers = append(p.Layers, Layer{
-				Name:    "802.1Q VLAN",
-				Summary: fmt.Sprintf("VLAN ID: %d, Priority: %d", tci&0x0fff, tci>>13),
-				Offset:  14,
-				Length:  4,
-				Fields: []Field{
-					{Name: "VLAN ID", Value: strconv.Itoa(int(tci & 0x0fff)), Offset: 14, Length: 2},
-					{Name: "Inner EtherType", Value: fmt.Sprintf("0x%04x", etherType), Offset: 16, Length: 2},
-				},
-			})
+			if buildTree {
+				p.Layers = append(p.Layers, Layer{
+					Name:    "802.1Q VLAN",
+					Summary: fmt.Sprintf("VLAN ID: %d, Priority: %d", tci&0x0fff, tci>>13),
+					Offset:  14,
+					Length:  4,
+					Fields: []Field{
+						{Name: "VLAN ID", Value: strconv.Itoa(int(tci & 0x0fff)), Offset: 14, Length: 2},
+						{Name: "Inner EtherType", Value: fmt.Sprintf("0x%04x", etherType), Offset: 16, Length: 2},
+					},
+				})
+			}
 			netOffset = 18
 		}
 
@@ -97,13 +115,15 @@ func Dissect(id int, raw *pcapio.RawPacket) *Packet {
 		if raw.LinkType == pcapio.LinkTypeLoop {
 			af = binary.BigEndian.Uint32(data[0:4])
 		}
-		p.Layers = append(p.Layers, Layer{
-			Name:    "Null/Loopback",
-			Summary: fmt.Sprintf("Family: %d", af),
-			Offset:  0,
-			Length:  4,
-			Fields:  []Field{{Name: "Address Family", Value: strconv.Itoa(int(af)), Offset: 0, Length: 4}},
-		})
+		if buildTree {
+			p.Layers = append(p.Layers, Layer{
+				Name:    "Null/Loopback",
+				Summary: fmt.Sprintf("Family: %d", af),
+				Offset:  0,
+				Length:  4,
+				Fields:  []Field{{Name: "Address Family", Value: strconv.Itoa(int(af)), Offset: 0, Length: 4}},
+			})
+		}
 		netOffset = 4
 		switch af {
 		case 2:
@@ -132,15 +152,17 @@ func Dissect(id int, raw *pcapio.RawPacket) *Packet {
 		}
 		etherType = binary.BigEndian.Uint16(data[14:16])
 		netOffset = 16
-		p.Layers = append(p.Layers, Layer{
-			Name:    "Linux Cooked Capture (SLL)",
-			Summary: fmt.Sprintf("Protocol: 0x%04x", etherType),
-			Offset:  0,
-			Length:  16,
-			Fields: []Field{
-				{Name: "Protocol", Value: fmt.Sprintf("0x%04x (%s)", etherType, etherTypeName(etherType)), Offset: 14, Length: 2},
-			},
-		})
+		if buildTree {
+			p.Layers = append(p.Layers, Layer{
+				Name:    "Linux Cooked Capture (SLL)",
+				Summary: fmt.Sprintf("Protocol: 0x%04x", etherType),
+				Offset:  0,
+				Length:  16,
+				Fields: []Field{
+					{Name: "Protocol", Value: fmt.Sprintf("0x%04x (%s)", etherType, etherTypeName(etherType)), Offset: 14, Length: 2},
+				},
+			})
+		}
 
 	case pcapio.LinkTypeLinuxSLL2:
 		if len(data) < 20 {
@@ -148,15 +170,17 @@ func Dissect(id int, raw *pcapio.RawPacket) *Packet {
 		}
 		etherType = binary.BigEndian.Uint16(data[0:2])
 		netOffset = 20
-		p.Layers = append(p.Layers, Layer{
-			Name:    "Linux Cooked Capture v2 (SLL2)",
-			Summary: fmt.Sprintf("Protocol: 0x%04x", etherType),
-			Offset:  0,
-			Length:  20,
-			Fields: []Field{
-				{Name: "Protocol", Value: fmt.Sprintf("0x%04x (%s)", etherType, etherTypeName(etherType)), Offset: 0, Length: 2},
-			},
-		})
+		if buildTree {
+			p.Layers = append(p.Layers, Layer{
+				Name:    "Linux Cooked Capture v2 (SLL2)",
+				Summary: fmt.Sprintf("Protocol: 0x%04x", etherType),
+				Offset:  0,
+				Length:  20,
+				Fields: []Field{
+					{Name: "Protocol", Value: fmt.Sprintf("0x%04x (%s)", etherType, etherTypeName(etherType)), Offset: 0, Length: 2},
+				},
+			})
+		}
 	default:
 		p.Info = fmt.Sprintf("Unsupported link type %d", raw.LinkType)
 		return p
@@ -164,11 +188,11 @@ func Dissect(id int, raw *pcapio.RawPacket) *Packet {
 
 	switch etherType {
 	case 0x0806:
-		dissectARP(p, data, netOffset)
+		dissectARP(p, data, netOffset, buildTree)
 	case 0x0800:
-		dissectIPv4(p, data, netOffset)
+		dissectIPv4(p, data, netOffset, buildTree)
 	case 0x86dd:
-		dissectIPv6(p, data, netOffset)
+		dissectIPv6(p, data, netOffset, buildTree)
 	default:
 		p.Protocol = fmt.Sprintf("ETH(0x%04x)", etherType)
 		p.Info = fmt.Sprintf("EtherType 0x%04x (%d bytes)", etherType, len(data)-netOffset)
@@ -177,7 +201,7 @@ func Dissect(id int, raw *pcapio.RawPacket) *Packet {
 	return p
 }
 
-func dissectARP(p *Packet, data []byte, off int) {
+func dissectARP(p *Packet, data []byte, off int, buildTree bool) {
 	if len(data) < off+28 {
 		p.Protocol = "ARP"
 		p.Info = "Truncated ARP packet"
@@ -209,22 +233,24 @@ func dissectARP(p *Packet, data []byte, off int) {
 		p.Info = fmt.Sprintf("ARP %s %s -> %s", opName, spa, tpa)
 	}
 
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Address Resolution Protocol (ARP)",
-		Summary: p.Info,
-		Offset:  off,
-		Length:  28,
-		Fields: []Field{
-			{Name: "Opcode", Value: opName, Offset: off + 6, Length: 2},
-			{Name: "Sender MAC", Value: sha, Offset: off + 8, Length: 6},
-			{Name: "Sender IP", Value: spa, Offset: off + 14, Length: 4},
-			{Name: "Target MAC", Value: tha, Offset: off + 18, Length: 6},
-			{Name: "Target IP", Value: tpa, Offset: off + 24, Length: 4},
-		},
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Address Resolution Protocol (ARP)",
+			Summary: p.Info,
+			Offset:  off,
+			Length:  28,
+			Fields: []Field{
+				{Name: "Opcode", Value: opName, Offset: off + 6, Length: 2},
+				{Name: "Sender MAC", Value: sha, Offset: off + 8, Length: 6},
+				{Name: "Sender IP", Value: spa, Offset: off + 14, Length: 4},
+				{Name: "Target MAC", Value: tha, Offset: off + 18, Length: 6},
+				{Name: "Target IP", Value: tpa, Offset: off + 24, Length: 4},
+			},
+		})
+	}
 }
 
-func dissectIPv4(p *Packet, data []byte, off int) {
+func dissectIPv4(p *Packet, data []byte, off int, buildTree bool) {
 	if len(data) < off+20 {
 		p.Protocol = "IPv4"
 		p.Info = "Truncated IPv4 header"
@@ -255,29 +281,31 @@ func dissectIPv4(p *Packet, data []byte, off int) {
 		end = len(data)
 	}
 
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Internet Protocol Version 4 (IPv4)",
-		Summary: fmt.Sprintf("Src: %s, Dst: %s, TTL: %d, Proto: %s", srcIP, dstIP, ttl, ipProtoName(proto)),
-		Offset:  off,
-		Length:  ihl,
-		Fields: []Field{
-			{Name: "Version", Value: "4", Offset: off, Length: 1},
-			{Name: "Header Length", Value: fmt.Sprintf("%d bytes", ihl), Offset: off, Length: 1},
-			{Name: "Total Length", Value: strconv.Itoa(totalLen), Offset: off + 2, Length: 2},
-			{Name: "Identification", Value: fmt.Sprintf("0x%04x (%d)", ipID, ipID), Offset: off + 4, Length: 2},
-			{Name: "Flags / Frag Offset", Value: fmt.Sprintf("0x%04x", flagsFrag), Offset: off + 6, Length: 2},
-			{Name: "Time to Live (TTL)", Value: strconv.Itoa(int(ttl)), Offset: off + 8, Length: 1},
-			{Name: "Protocol", Value: fmt.Sprintf("%s (%d)", ipProtoName(proto), proto), Offset: off + 9, Length: 1},
-			{Name: "Header Checksum", Value: fmt.Sprintf("0x%04x", checksum), Offset: off + 10, Length: 2},
-			{Name: "Source IP", Value: srcIP, Offset: off + 12, Length: 4},
-			{Name: "Destination IP", Value: dstIP, Offset: off + 16, Length: 4},
-		},
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Internet Protocol Version 4 (IPv4)",
+			Summary: fmt.Sprintf("Src: %s, Dst: %s, TTL: %d, Proto: %s", srcIP, dstIP, ttl, ipProtoName(proto)),
+			Offset:  off,
+			Length:  ihl,
+			Fields: []Field{
+				{Name: "Version", Value: "4", Offset: off, Length: 1},
+				{Name: "Header Length", Value: fmt.Sprintf("%d bytes", ihl), Offset: off, Length: 1},
+				{Name: "Total Length", Value: strconv.Itoa(totalLen), Offset: off + 2, Length: 2},
+				{Name: "Identification", Value: fmt.Sprintf("0x%04x (%d)", ipID, ipID), Offset: off + 4, Length: 2},
+				{Name: "Flags / Frag Offset", Value: fmt.Sprintf("0x%04x", flagsFrag), Offset: off + 6, Length: 2},
+				{Name: "Time to Live (TTL)", Value: strconv.Itoa(int(ttl)), Offset: off + 8, Length: 1},
+				{Name: "Protocol", Value: fmt.Sprintf("%s (%d)", ipProtoName(proto), proto), Offset: off + 9, Length: 1},
+				{Name: "Header Checksum", Value: fmt.Sprintf("0x%04x", checksum), Offset: off + 10, Length: 2},
+				{Name: "Source IP", Value: srcIP, Offset: off + 12, Length: 4},
+				{Name: "Destination IP", Value: dstIP, Offset: off + 16, Length: 4},
+			},
+		})
+	}
 
-	dissectTransport(p, data[:end], off+ihl, proto)
+	dissectTransport(p, data[:end], off+ihl, proto, buildTree)
 }
 
-func dissectIPv6(p *Packet, data []byte, off int) {
+func dissectIPv6(p *Packet, data []byte, off int, buildTree bool) {
 	if len(data) < off+40 {
 		p.Protocol = "IPv6"
 		p.Info = "Truncated IPv6 header"
@@ -299,34 +327,36 @@ func dissectIPv6(p *Packet, data []byte, off int) {
 		end = len(data)
 	}
 
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Internet Protocol Version 6 (IPv6)",
-		Summary: fmt.Sprintf("Src: %s, Dst: %s, Hop Limit: %d", srcIP, dstIP, hopLimit),
-		Offset:  off,
-		Length:  40,
-		Fields: []Field{
-			{Name: "Version", Value: "6", Offset: off, Length: 1},
-			{Name: "Payload Length", Value: strconv.Itoa(payloadLen), Offset: off + 4, Length: 2},
-			{Name: "Next Header", Value: fmt.Sprintf("%s (%d)", ipProtoName(nextHdr), nextHdr), Offset: off + 6, Length: 1},
-			{Name: "Hop Limit", Value: strconv.Itoa(int(hopLimit)), Offset: off + 7, Length: 1},
-			{Name: "Source IP", Value: srcIP, Offset: off + 8, Length: 16},
-			{Name: "Destination IP", Value: dstIP, Offset: off + 24, Length: 16},
-		},
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Internet Protocol Version 6 (IPv6)",
+			Summary: fmt.Sprintf("Src: %s, Dst: %s, Hop Limit: %d", srcIP, dstIP, hopLimit),
+			Offset:  off,
+			Length:  40,
+			Fields: []Field{
+				{Name: "Version", Value: "6", Offset: off, Length: 1},
+				{Name: "Payload Length", Value: strconv.Itoa(payloadLen), Offset: off + 4, Length: 2},
+				{Name: "Next Header", Value: fmt.Sprintf("%s (%d)", ipProtoName(nextHdr), nextHdr), Offset: off + 6, Length: 1},
+				{Name: "Hop Limit", Value: strconv.Itoa(int(hopLimit)), Offset: off + 7, Length: 1},
+				{Name: "Source IP", Value: srcIP, Offset: off + 8, Length: 16},
+				{Name: "Destination IP", Value: dstIP, Offset: off + 24, Length: 16},
+			},
+		})
+	}
 
-	dissectTransport(p, data[:end], off+40, nextHdr)
+	dissectTransport(p, data[:end], off+40, nextHdr, buildTree)
 }
 
-func dissectTransport(p *Packet, data []byte, off int, proto byte) {
+func dissectTransport(p *Packet, data []byte, off int, proto byte, buildTree bool) {
 	switch proto {
 	case 1:
-		dissectICMP(p, data, off, false)
+		dissectICMP(p, data, off, false, buildTree)
 	case 58:
-		dissectICMP(p, data, off, true)
+		dissectICMP(p, data, off, true, buildTree)
 	case 6:
-		dissectTCP(p, data, off)
+		dissectTCP(p, data, off, buildTree)
 	case 17:
-		dissectUDP(p, data, off)
+		dissectUDP(p, data, off, buildTree)
 	default:
 		p.Transport = ipProtoName(proto)
 		p.Protocol = p.Transport
@@ -336,7 +366,7 @@ func dissectTransport(p *Packet, data []byte, off int, proto byte) {
 	}
 }
 
-func dissectICMP(p *Packet, data []byte, off int, v6 bool) {
+func dissectICMP(p *Packet, data []byte, off int, v6, buildTree bool) {
 	name := "ICMP"
 	if v6 {
 		name = "ICMPv6"
@@ -383,16 +413,18 @@ func dissectICMP(p *Packet, data []byte, off int, v6 bool) {
 	}
 
 	p.Info = info
-	p.Layers = append(p.Layers, Layer{
-		Name:    name,
-		Summary: info,
-		Offset:  off,
-		Length:  len(data) - off,
-		Fields:  fields,
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    name,
+			Summary: info,
+			Offset:  off,
+			Length:  len(data) - off,
+			Fields:  fields,
+		})
+	}
 }
 
-func dissectTCP(p *Packet, data []byte, off int) {
+func dissectTCP(p *Packet, data []byte, off int, buildTree bool) {
 	p.Transport = "TCP"
 	p.Protocol = "TCP"
 	if len(data) < off+20 {
@@ -440,41 +472,42 @@ func dissectTCP(p *Packet, data []byte, off int) {
 		p.Anomalies = append(p.Anomalies, "RST")
 	}
 
-	fields := []Field{
-		{Name: "Source Port", Value: strconv.Itoa(int(srcPort)), Offset: off, Length: 2},
-		{Name: "Destination Port", Value: strconv.Itoa(int(dstPort)), Offset: off + 2, Length: 2},
-		{Name: "Sequence Number (raw)", Value: strconv.FormatUint(uint64(seq), 10), Offset: off + 4, Length: 4},
-		{Name: "Acknowledgment Number (raw)", Value: strconv.FormatUint(uint64(ack), 10), Offset: off + 8, Length: 4},
-		{Name: "Header Length", Value: fmt.Sprintf("%d bytes", hdrLen), Offset: off + 12, Length: 1},
-		{Name: "Flags", Value: fmt.Sprintf("0x%02x [%s]", flags, flagStr), Offset: off + 13, Length: 1},
-		{Name: "Window Size", Value: strconv.Itoa(int(win)), Offset: off + 14, Length: 2},
-		{Name: "Checksum", Value: fmt.Sprintf("0x%04x", csum), Offset: off + 16, Length: 2},
-		{Name: "Urgent Pointer", Value: strconv.Itoa(int(urg)), Offset: off + 18, Length: 2},
-	}
-	if hdrLen > 20 {
-		fields = append(fields, Field{
-			Name:   "TCP Options",
-			Value:  fmt.Sprintf("%d bytes", hdrLen-20),
-			Offset: off + 20,
-			Length: hdrLen - 20,
+	p.Info = fmt.Sprintf("%d → %d [%s] Seq=%d Ack=%d Win=%d Len=%d", srcPort, dstPort, flagStr, seq, ack, win, payloadLen)
+	if buildTree {
+		fields := []Field{
+			{Name: "Source Port", Value: strconv.Itoa(int(srcPort)), Offset: off, Length: 2},
+			{Name: "Destination Port", Value: strconv.Itoa(int(dstPort)), Offset: off + 2, Length: 2},
+			{Name: "Sequence Number (raw)", Value: strconv.FormatUint(uint64(seq), 10), Offset: off + 4, Length: 4},
+			{Name: "Acknowledgment Number (raw)", Value: strconv.FormatUint(uint64(ack), 10), Offset: off + 8, Length: 4},
+			{Name: "Header Length", Value: fmt.Sprintf("%d bytes", hdrLen), Offset: off + 12, Length: 1},
+			{Name: "Flags", Value: fmt.Sprintf("0x%02x [%s]", flags, flagStr), Offset: off + 13, Length: 1},
+			{Name: "Window Size", Value: strconv.Itoa(int(win)), Offset: off + 14, Length: 2},
+			{Name: "Checksum", Value: fmt.Sprintf("0x%04x", csum), Offset: off + 16, Length: 2},
+			{Name: "Urgent Pointer", Value: strconv.Itoa(int(urg)), Offset: off + 18, Length: 2},
+		}
+		if hdrLen > 20 {
+			fields = append(fields, Field{
+				Name:   "TCP Options",
+				Value:  fmt.Sprintf("%d bytes", hdrLen-20),
+				Offset: off + 20,
+				Length: hdrLen - 20,
+			})
+		}
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Transmission Control Protocol (TCP)",
+			Summary: fmt.Sprintf("Src Port: %d, Dst Port: %d, [%s], Len: %d", srcPort, dstPort, flagStr, payloadLen),
+			Offset:  off,
+			Length:  hdrLen,
+			Fields:  fields,
 		})
 	}
 
-	p.Info = fmt.Sprintf("%d → %d [%s] Seq=%d Ack=%d Win=%d Len=%d", srcPort, dstPort, flagStr, seq, ack, win, payloadLen)
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Transmission Control Protocol (TCP)",
-		Summary: fmt.Sprintf("Src Port: %d, Dst Port: %d, [%s], Len: %d", srcPort, dstPort, flagStr, payloadLen),
-		Offset:  off,
-		Length:  hdrLen,
-		Fields:  fields,
-	})
-
 	if payloadLen > 0 {
-		dissectAppPayload(p, data, payloadOff, payloadLen, true)
+		dissectAppPayload(p, data, payloadOff, payloadLen, true, buildTree)
 	}
 }
 
-func dissectUDP(p *Packet, data []byte, off int) {
+func dissectUDP(p *Packet, data []byte, off int, buildTree bool) {
 	p.Transport = "UDP"
 	p.Protocol = "UDP"
 	if len(data) < off+8 {
@@ -499,46 +532,48 @@ func dissectUDP(p *Packet, data []byte, off int) {
 	p.PayloadLen = payloadLen
 	p.Info = fmt.Sprintf("%d → %d Len=%d", srcPort, dstPort, payloadLen)
 
-	p.Layers = append(p.Layers, Layer{
-		Name:    "User Datagram Protocol (UDP)",
-		Summary: fmt.Sprintf("Src Port: %d, Dst Port: %d, Len: %d", srcPort, dstPort, payloadLen),
-		Offset:  off,
-		Length:  8,
-		Fields: []Field{
-			{Name: "Source Port", Value: strconv.Itoa(int(srcPort)), Offset: off, Length: 2},
-			{Name: "Destination Port", Value: strconv.Itoa(int(dstPort)), Offset: off + 2, Length: 2},
-			{Name: "Length", Value: strconv.Itoa(udpLen), Offset: off + 4, Length: 2},
-			{Name: "Checksum", Value: fmt.Sprintf("0x%04x", csum), Offset: off + 6, Length: 2},
-		},
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "User Datagram Protocol (UDP)",
+			Summary: fmt.Sprintf("Src Port: %d, Dst Port: %d, Len: %d", srcPort, dstPort, payloadLen),
+			Offset:  off,
+			Length:  8,
+			Fields: []Field{
+				{Name: "Source Port", Value: strconv.Itoa(int(srcPort)), Offset: off, Length: 2},
+				{Name: "Destination Port", Value: strconv.Itoa(int(dstPort)), Offset: off + 2, Length: 2},
+				{Name: "Length", Value: strconv.Itoa(udpLen), Offset: off + 4, Length: 2},
+				{Name: "Checksum", Value: fmt.Sprintf("0x%04x", csum), Offset: off + 6, Length: 2},
+			},
+		})
+	}
 
 	if payloadLen > 0 {
-		dissectAppPayload(p, data, payloadOff, payloadLen, false)
+		dissectAppPayload(p, data, payloadOff, payloadLen, false, buildTree)
 	}
 }
 
-func dissectAppPayload(p *Packet, data []byte, off, length int, isTCP bool) {
+func dissectAppPayload(p *Packet, data []byte, off, length int, isTCP, buildTree bool) {
 	payload := data[off : off+length]
 
-	// 1. DNS (port 53 / 5353 on UDP, or TCP length-prefixed port 53)
+	// 1. DNS (port 53 / 5353 on UDP)
 	if !isTCP && (p.SrcPort == 53 || p.DstPort == 53 || p.SrcPort == 5353 || p.DstPort == 5353) {
-		if dissectDNS(p, payload, off) {
+		if dissectDNS(p, payload, off, buildTree) {
 			return
 		}
 	}
 
 	// 2. HTTP/1.x
-	if isTCP && tryDissectHTTP(p, payload, off) {
+	if isTCP && tryDissectHTTP(p, payload, off, buildTree) {
 		return
 	}
 
 	// 3. TLS / SSL record
-	if isTCP && tryDissectTLS(p, payload, off) {
+	if isTCP && tryDissectTLS(p, payload, off, buildTree) {
 		return
 	}
 
 	// 4. WebSocket frame
-	if isTCP && tryDissectWebSocket(p, payload, off) {
+	if isTCP && tryDissectWebSocket(p, payload, off, buildTree) {
 		return
 	}
 
@@ -551,54 +586,66 @@ func dissectAppPayload(p *Packet, data []byte, off, length int, isTCP bool) {
 		p.Protocol = "SSH"
 		p.Info = "Protocol: " + line
 		p.PayloadText = line
-		p.Layers = append(p.Layers, Layer{
-			Name:    "SSH Protocol",
-			Summary: line,
-			Offset:  off,
-			Length:  length,
-			Fields:  []Field{{Name: "Banner", Value: line, Offset: off, Length: length}},
-		})
+		if buildTree {
+			p.Layers = append(p.Layers, Layer{
+				Name:    "SSH Protocol",
+				Summary: line,
+				Offset:  off,
+				Length:  length,
+				Fields:  []Field{{Name: "Banner", Value: line, Offset: off, Length: length}},
+			})
+		}
 		return
 	}
 
 	// 6. Syslog / Readable Text / JSON payload
-	txt := safeTextPreview(payload, 512)
+	previewLimit := 256
+	if buildTree {
+		previewLimit = 16384
+	}
+	txt := safeTextPreview(payload, previewLimit)
 	if txt != "" {
 		p.PayloadText = txt
 		if !isTCP && (p.DstPort == 514 || p.DstPort == 5140 || (len(payload) > 3 && payload[0] == '<' && bytes.IndexByte(payload[:min(6, len(payload))], '>') > 1)) {
 			p.Protocol = "SYSLOG"
 			p.Info = truncate(txt, 110)
-			p.Layers = append(p.Layers, Layer{
-				Name:    "Syslog / Telemetry Message",
-				Summary: truncate(txt, 90),
-				Offset:  off,
-				Length:  length,
-				Fields:  []Field{{Name: "Message", Value: txt, Offset: off, Length: length}},
-			})
+			if buildTree {
+				p.Layers = append(p.Layers, Layer{
+					Name:    "Syslog / Telemetry Message",
+					Summary: truncate(txt, 90),
+					Offset:  off,
+					Length:  length,
+					Fields:  []Field{{Name: "Message", Value: txt, Offset: off, Length: length}},
+				})
+			}
 			return
 		}
 		if strings.HasPrefix(strings.TrimSpace(txt), "{") || strings.HasPrefix(strings.TrimSpace(txt), "[") {
-			p.Layers = append(p.Layers, Layer{
-				Name:    "JSON / Text Payload",
-				Summary: truncate(txt, 90),
-				Offset:  off,
-				Length:  length,
-				Fields:  []Field{{Name: "Body", Value: txt, Offset: off, Length: length}},
-			})
+			if buildTree {
+				p.Layers = append(p.Layers, Layer{
+					Name:    "JSON / Text Payload",
+					Summary: truncate(txt, 90),
+					Offset:  off,
+					Length:  length,
+					Fields:  []Field{{Name: "Body", Value: txt, Offset: off, Length: length}},
+				})
+			}
 			return
 		}
 	}
 
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Data Payload",
-		Summary: fmt.Sprintf("%d bytes", length),
-		Offset:  off,
-		Length:  length,
-		Fields:  []Field{{Name: "Data", Value: fmt.Sprintf("%d bytes", length), Offset: off, Length: length}},
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Data Payload",
+			Summary: fmt.Sprintf("%d bytes", length),
+			Offset:  off,
+			Length:  length,
+			Fields:  []Field{{Name: "Data", Value: fmt.Sprintf("%d bytes", length), Offset: off, Length: length}},
+		})
+	}
 }
 
-func dissectDNS(p *Packet, payload []byte, baseOff int) bool {
+func dissectDNS(p *Packet, payload []byte, baseOff int, buildTree bool) bool {
 	if len(payload) < 12 {
 		return false
 	}
@@ -711,13 +758,15 @@ func dissectDNS(p *Packet, payload []byte, baseOff int) bool {
 	}
 
 	p.PayloadText = strings.Join(append(append([]string{}, questions...), answers...), " | ")
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Domain Name System (DNS)",
-		Summary: p.Info,
-		Offset:  baseOff,
-		Length:  len(payload),
-		Fields:  fields,
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Domain Name System (DNS)",
+			Summary: p.Info,
+			Offset:  baseOff,
+			Length:  len(payload),
+			Fields:  fields,
+		})
+	}
 	return true
 }
 
@@ -762,7 +811,7 @@ func readDNSName(msg []byte, offset int) (string, int) {
 
 var httpMethods = []string{"GET ", "POST ", "PUT ", "DELETE ", "PATCH ", "HEAD ", "OPTIONS "}
 
-func tryDissectHTTP(p *Packet, payload []byte, baseOff int) bool {
+func tryDissectHTTP(p *Packet, payload []byte, baseOff int, buildTree bool) bool {
 	isReq := false
 	isRes := bytes.HasPrefix(payload, []byte("HTTP/1."))
 	if !isRes {
@@ -799,11 +848,13 @@ func tryDissectHTTP(p *Packet, payload []byte, baseOff int) bool {
 
 	meta := &HTTPMeta{
 		IsRequest: isReq,
-		Headers:   make(map[string]string),
 	}
-
-	fields := []Field{
-		{Name: "Start Line", Value: firstLine, Offset: baseOff, Length: len(firstLine)},
+	var fields []Field
+	if buildTree {
+		meta.Headers = make(map[string]string)
+		fields = []Field{
+			{Name: "Start Line", Value: firstLine, Offset: baseOff, Length: len(firstLine)},
+		}
 	}
 
 	if isReq {
@@ -833,47 +884,55 @@ func tryDissectHTTP(p *Packet, payload []byte, baseOff int) bool {
 		if k, v, ok := strings.Cut(line, ":"); ok {
 			key := strings.TrimSpace(k)
 			val := strings.TrimSpace(v)
-			meta.Headers[key] = val
+			if buildTree {
+				meta.Headers[key] = val
+				fields = append(fields, Field{
+					Name:   key,
+					Value:  val,
+					Offset: curOff,
+					Length: len(line),
+				})
+			}
 			if strings.EqualFold(key, "Host") {
 				meta.Host = val
 			} else if strings.EqualFold(key, "Content-Type") {
 				meta.ContentType = val
 			}
-			fields = append(fields, Field{
-				Name:   key,
-				Value:  val,
-				Offset: curOff,
-				Length: len(line),
-			})
 		}
 		curOff += len(line) + 2
 	}
 
 	if len(bodyBytes) > 0 {
 		meta.BodyOffset = bodyOff
-		meta.BodyPreview = safeTextPreview(bodyBytes, 2048)
-		fields = append(fields, Field{
-			Name:   "Message Body",
-			Value:  truncate(meta.BodyPreview, 240),
-			Offset: bodyOff,
-			Length: len(bodyBytes),
-		})
+		if buildTree {
+			meta.BodyPreview = safeTextPreview(bodyBytes, 32768)
+			fields = append(fields, Field{
+				Name:   "Message Body",
+				Value:  truncate(meta.BodyPreview, 240),
+				Offset: bodyOff,
+				Length: len(bodyBytes),
+			})
+		}
 	}
 
 	p.Protocol = "HTTP"
 	p.HTTP = meta
-	p.PayloadText = safeTextPreview(payload, 4096)
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Hypertext Transfer Protocol (HTTP)",
-		Summary: p.Info,
-		Offset:  baseOff,
-		Length:  len(payload),
-		Fields:  fields,
-	})
+	if buildTree {
+		p.PayloadText = safeTextPreview(payload, 65536)
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Hypertext Transfer Protocol (HTTP)",
+			Summary: p.Info,
+			Offset:  baseOff,
+			Length:  len(payload),
+			Fields:  fields,
+		})
+	} else {
+		p.PayloadText = safeTextPreview(payload, 256)
+	}
 	return true
 }
 
-func tryDissectTLS(p *Packet, payload []byte, baseOff int) bool {
+func tryDissectTLS(p *Packet, payload []byte, baseOff int, buildTree bool) bool {
 	if len(payload) < 5 {
 		return false
 	}
@@ -941,13 +1000,15 @@ func tryDissectTLS(p *Packet, payload []byte, baseOff int) bool {
 	p.Protocol = "TLS"
 	p.TLS = meta
 	p.Info = info
-	p.Layers = append(p.Layers, Layer{
-		Name:    "Transport Layer Security (TLS)",
-		Summary: info,
-		Offset:  baseOff,
-		Length:  min(len(payload), 5+recLen),
-		Fields:  fields,
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "Transport Layer Security (TLS)",
+			Summary: info,
+			Offset:  baseOff,
+			Length:  min(len(payload), 5+recLen),
+			Fields:  fields,
+		})
+	}
 	return true
 }
 
@@ -994,7 +1055,7 @@ func extractTLSSNI(hs []byte) (string, int, int) {
 	return "", 0, 0
 }
 
-func tryDissectWebSocket(p *Packet, payload []byte, baseOff int) bool {
+func tryDissectWebSocket(p *Packet, payload []byte, baseOff int, buildTree bool) bool {
 	if len(payload) < 2 {
 		return false
 	}
@@ -1041,21 +1102,27 @@ func tryDissectWebSocket(p *Packet, payload []byte, baseOff int) bool {
 
 	text := string(body)
 	p.Protocol = "WS"
-	p.PayloadText = text
+	if buildTree {
+		p.PayloadText = text
+	} else {
+		p.PayloadText = truncate(text, 256)
+	}
 	opName := map[byte]string{1: "Text", 8: "Close", 9: "Ping", 10: "Pong"}[opcode]
 	p.Info = fmt.Sprintf("WebSocket %s (%dB): %s", opName, pLen, truncate(text, 90))
-	p.Layers = append(p.Layers, Layer{
-		Name:    "WebSocket Frame",
-		Summary: p.Info,
-		Offset:  baseOff,
-		Length:  len(payload),
-		Fields: []Field{
-			{Name: "Opcode", Value: fmt.Sprintf("%s (%d)", opName, opcode), Offset: baseOff, Length: 1},
-			{Name: "Masked", Value: strconv.FormatBool(masked), Offset: baseOff + 1, Length: 1},
-			{Name: "Payload Length", Value: strconv.Itoa(pLen), Offset: baseOff + 1, Length: hdrLen - 1},
-			{Name: "Payload", Value: text, Offset: baseOff + hdrLen, Length: pLen},
-		},
-	})
+	if buildTree {
+		p.Layers = append(p.Layers, Layer{
+			Name:    "WebSocket Frame",
+			Summary: p.Info,
+			Offset:  baseOff,
+			Length:  len(payload),
+			Fields: []Field{
+				{Name: "Opcode", Value: fmt.Sprintf("%s (%d)", opName, opcode), Offset: baseOff, Length: 1},
+				{Name: "Masked", Value: strconv.FormatBool(masked), Offset: baseOff + 1, Length: 1},
+				{Name: "Payload Length", Value: strconv.Itoa(pLen), Offset: baseOff + 1, Length: hdrLen - 1},
+				{Name: "Payload", Value: text, Offset: baseOff + hdrLen, Length: pLen},
+			},
+		})
+	}
 	return true
 }
 

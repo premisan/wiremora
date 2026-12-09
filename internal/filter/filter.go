@@ -9,10 +9,11 @@ import (
 	"github.com/premisan/wireremora/internal/dissect"
 )
 
-// Context provides optional session metadata to the filter evaluator.
+// Context provides optional session metadata and lazy raw-byte loader to the filter evaluator.
 type Context struct {
 	SessionState string
 	SessionHost  string
+	ReadRaw      func() []byte
 }
 
 // Expr is a compiled display filter expression.
@@ -408,11 +409,29 @@ func (n *cmpNode) eval(p *dissect.Packet, ctx Context) bool {
 	case "info":
 		return matchStr(p.Info, n.op, n.val)
 	case "payload", "data", "body":
-		return matchStr(p.PayloadText, n.op, n.val) || matchStr(string(p.Raw[min(p.PayloadOffset, len(p.Raw)):]), n.op, n.val)
+		if matchStr(p.PayloadText, n.op, n.val) {
+			return true
+		}
+		raw := p.Raw
+		if raw == nil && p.PayloadLen > 0 && ctx.ReadRaw != nil {
+			raw = ctx.ReadRaw()
+		}
+		if len(raw) == 0 {
+			return false
+		}
+		return matchStr(string(raw[min(p.PayloadOffset, len(raw)):]), n.op, n.val)
 	case "any":
-		return matchStr(p.Info, n.op, n.val) ||
-			matchStr(p.PayloadText, n.op, n.val) ||
-			matchStr(string(p.Raw), n.op, n.val)
+		if matchStr(p.Info, n.op, n.val) || matchStr(p.PayloadText, n.op, n.val) {
+			return true
+		}
+		raw := p.Raw
+		if raw == nil && ctx.ReadRaw != nil {
+			raw = ctx.ReadRaw()
+		}
+		if len(raw) == 0 {
+			return false
+		}
+		return matchStr(string(raw), n.op, n.val)
 	default:
 		return false
 	}

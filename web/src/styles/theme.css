@@ -555,12 +555,52 @@ select {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.col-resizer::after {
+  content: '';
+  width: 1px;
+  height: 100%;
+  background: var(--border);
+  transition: background 0.12s, width 0.12s;
+}
+
+.col-resizer:hover::after,
+.col-resizer.dragging::after {
+  width: 2px;
+  background: var(--accent);
 }
 
 .pkt-table tbody tr {
+  height: 29px;
   border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
-  transition: background 0.08s;
+}
+
+.pkt-table tbody tr.virtual-spacer {
+  height: auto;
+  border-bottom: none;
+  cursor: default;
+  pointer-events: none;
+}
+
+.pkt-table tbody tr.virtual-spacer:hover {
+  background: transparent;
 }
 
 .pkt-table tbody tr:hover {
@@ -584,7 +624,8 @@ select {
 }
 
 .pkt-table td {
-  padding: 5px 8px;
+  padding: 0 8px;
+  height: 29px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -847,6 +888,14 @@ mark.search-hl {
   transition: background 0.1s;
 }
 
+.session-card-fixed {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
 .session-card:hover {
   background: var(--bg-hover);
 }
@@ -916,6 +965,11 @@ mark.search-hl {
   margin-bottom: 6px;
   border: 1px solid transparent;
   transition: all 0.1s;
+}
+
+.flow-row-fixed {
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .flow-row:hover {
@@ -1150,24 +1204,6 @@ mark.search-hl {
   text-align: center;
 }
 
-.drop-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  background: rgba(14, 165, 233, 0.16);
-  backdrop-filter: blur(5px);
-  border: 3px dashed var(--accent);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 10px;
-  color: #fff;
-  font-size: 18px;
-  font-weight: 600;
-  pointer-events: none;
-}
-
 /* Packet Markers */
 .pkt-table tbody tr.row-marked {
   background: rgba(251, 191, 36, 0.09);
@@ -1384,9 +1420,4 @@ mark.search-hl {
 [data-theme='light'] .dropdown-panel,
 [data-theme='light'] .modal-box {
   box-shadow: var(--shadow-popup);
-}
-
-[data-theme='light'] .drop-overlay {
-  color: var(--text-0);
-  background: rgba(2, 132, 199, 0.12);
 }
