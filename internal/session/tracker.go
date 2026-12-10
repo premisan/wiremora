@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/premisan/wireremora/internal/dissect"
+	"github.com/premisan/wiremora/internal/dissect"
 )
 
 // Curated high-visibility session palette (tuned for dark UI contrast).

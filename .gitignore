@@ -1,5 +1,5 @@
 # Build outputs
-/wireremora
+/wiremora
 /internal/webui/dist/*
 !/internal/webui/dist/.gitkeep
 

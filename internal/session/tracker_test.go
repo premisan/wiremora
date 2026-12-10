@@ -3,11 +3,11 @@ package session_test
 import (
 	"testing"
 
-	"github.com/premisan/wireremora/internal/dissect"
-	"github.com/premisan/wireremora/internal/filter"
-	"github.com/premisan/wireremora/internal/pcapio"
-	"github.com/premisan/wireremora/internal/search"
-	"github.com/premisan/wireremora/internal/session"
+	"github.com/premisan/wiremora/internal/dissect"
+	"github.com/premisan/wiremora/internal/filter"
+	"github.com/premisan/wiremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/search"
+	"github.com/premisan/wiremora/internal/session"
 )
 
 func TestFullPipelineOnDemoPackets(t *testing.T) {

@@ -1,4 +1,4 @@
-# WireRemora
+# WireMora
 
 [English](README.md) | **한국어**
 
@@ -30,7 +30,7 @@
 make install
 ```
 
-- 기본 설치 경로는 `~/.local/bin/wireremora`입니다 (`~/.local/bin`이 `$PATH`에 포함되어 있어야 합니다).
+- 기본 설치 경로는 `~/.local/bin/wiremora`입니다 (`~/.local/bin`이 `$PATH`에 포함되어 있어야 합니다).
 - 다른 경로에 설치하려면 `INSTALL_DIR`을 지정하세요:
 
 ```bash
@@ -42,7 +42,7 @@ sudo make install INSTALL_DIR=/usr/local/bin
 ### 2. 클론 없이 원격 설치 (`go install`)
 
 ```bash
-go install github.com/premisan/wireremora/cmd/wireremora@latest
+go install github.com/premisan/wiremora/cmd/wiremora@latest
 ```
 
 - `$(go env GOPATH)/bin`이 `$PATH`에 포함되어 있어야 합니다.
@@ -52,19 +52,19 @@ go install github.com/premisan/wireremora/cmd/wireremora@latest
 
 ```bash
 # 웹 UI 실행 (http://127.0.0.1:8088 자동 오픈)
-wireremora
+wiremora
 
 # 저장된 PCAP / PCAPNG 파일 분석
-wireremora capture.pcapng
+wiremora capture.pcapng
 
 # 특정 포트에서 실시간 인터페이스 캡처
-wireremora -i en0 -p 9090
+wiremora -i en0 -p 9090
 
 # BPF 필터와 함께 실시간 캡처 (권한 필요 시 sudo 사용)
-sudo wireremora -i en0 -f "tcp port 443 or udp port 53"
+sudo wiremora -i en0 -f "tcp port 443 or udp port 53"
 
 # tcpdump 파이프로 실시간 스트리밍
-tcpdump -i en0 -U -w - | wireremora -
+tcpdump -i en0 -U -w - | wiremora -
 ```
 
 ## 삭제
@@ -80,7 +80,7 @@ make uninstall
 ### 경로와 무관하게 직접 삭제
 
 ```bash
-rm -f "$(which wireremora)"
+rm -f "$(which wiremora)"
 ```
 
 ## 라이선스

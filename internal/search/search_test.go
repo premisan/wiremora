@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/premisan/wireremora/internal/dissect"
+	"github.com/premisan/wiremora/internal/dissect"
 )
 
 // Regression test for panic in textSnippet when binary packets contain invalid UTF-8 bytes

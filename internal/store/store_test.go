@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/premisan/wireremora/internal/pcapio"
-	"github.com/premisan/wireremora/internal/search"
+	"github.com/premisan/wiremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/search"
 )
 
 func TestLargeCaptureDiskBackingAndPaging(t *testing.T) {

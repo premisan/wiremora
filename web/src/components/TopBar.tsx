@@ -138,7 +138,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const handleSavePcap = async (format: 'pcapng' | 'pcap') => {
     setShowSaveMenu(false);
-    const filename = defaultSaveFilename('wireremora', format);
+    const filename = defaultSaveFilename('wiremora', format);
 
     const savePicker = (
       window as Window & {
@@ -209,12 +209,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     <>
       <header className="topbar">
         <div className="brand">
-          <div className="brand-logo" title="WireRemora">
+          <div className="brand-logo" title="WireMora">
             <Activity size={17} />
           </div>
           <div>
             <div className="brand-title">
-              WireRemora
+              WireMora
               {isLive && (
                 <span className="badge badge-red" style={{ marginLeft: 4 }}>
                   <span className="live-dot" /> LIVE {status?.live.interface}

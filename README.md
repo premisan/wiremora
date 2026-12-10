@@ -1,4 +1,4 @@
-# WireRemora
+# WireMora
 
 **English** | [한국어](README.ko.md)
 
@@ -30,7 +30,7 @@ A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` an
 make install
 ```
 
-- Installs to `~/.local/bin/wireremora` by default (ensure `~/.local/bin` is in your `$PATH`).
+- Installs to `~/.local/bin/wiremora` by default (ensure `~/.local/bin` is in your `$PATH`).
 - Override the installation directory with `INSTALL_DIR`:
 
 ```bash
@@ -42,7 +42,7 @@ sudo make install INSTALL_DIR=/usr/local/bin
 ### 2. Remote Install without Cloning (`go install`)
 
 ```bash
-go install github.com/premisan/wireremora/cmd/wireremora@latest
+go install github.com/premisan/wiremora/cmd/wiremora@latest
 ```
 
 - Ensure `$(go env GOPATH)/bin` is in your `$PATH`.
@@ -52,19 +52,19 @@ go install github.com/premisan/wireremora/cmd/wireremora@latest
 
 ```bash
 # Start web UI (opens http://127.0.0.1:8088 automatically)
-wireremora
+wiremora
 
 # Open and analyze a saved PCAP / PCAPNG file
-wireremora capture.pcapng
+wiremora capture.pcapng
 
 # Live capture on a specific interface and port
-wireremora -i en0 -p 9090
+wiremora -i en0 -p 9090
 
 # Live capture with a BPF filter (use sudo if interface permissions are required)
-sudo wireremora -i en0 -f "tcp port 443 or udp port 53"
+sudo wiremora -i en0 -f "tcp port 443 or udp port 53"
 
 # Stream live packets from tcpdump via stdin
-tcpdump -i en0 -U -w - | wireremora -
+tcpdump -i en0 -U -w - | wiremora -
 ```
 
 ## Uninstall
@@ -80,7 +80,7 @@ make uninstall
 ### Direct Removal
 
 ```bash
-rm -f "$(which wireremora)"
+rm -f "$(which wiremora)"
 ```
 
 ## License

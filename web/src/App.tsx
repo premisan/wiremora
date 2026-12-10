@@ -37,7 +37,7 @@ const INITIAL_SEARCH_STATE: SearchState = {
   error: '',
 };
 
-const VIEW_STATE_KEY = 'wireremora.viewState.v1';
+const VIEW_STATE_KEY = 'wiremora.viewState.v1';
 
 interface PersistedViewState {
   activeTab?: ActiveTab;
@@ -151,7 +151,7 @@ export const App: React.FC = () => {
 
   // Theme state
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const saved = localStorage.getItem('wireremora.theme');
+    const saved = localStorage.getItem('wiremora.theme');
     if (saved === 'light' || saved === 'dark') return saved;
     if (window.matchMedia?.('(prefers-color-scheme: light)').matches) return 'light';
     return 'dark';
@@ -160,7 +160,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
-      localStorage.setItem('wireremora.theme', theme);
+      localStorage.setItem('wiremora.theme', theme);
     } catch {
       // ignore
     }
@@ -168,14 +168,14 @@ export const App: React.FC = () => {
 
   // Bottom inspector pane resize & minimize state
   const [inspectorHeight, setInspectorHeight] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('wireremora.inspectorHeight'));
+    const saved = Number(localStorage.getItem('wiremora.inspectorHeight'));
     return Number.isFinite(saved) && saved >= 140 && saved <= 900 ? saved : 300;
   });
   const [inspectorMinimized, setInspectorMinimized] = useState<boolean>(() => {
-    return localStorage.getItem('wireremora.inspectorMinimized') === '1';
+    return localStorage.getItem('wiremora.inspectorMinimized') === '1';
   });
   const [inspectorSplitPct, setInspectorSplitPct] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('wireremora.inspectorSplitPct'));
+    const saved = Number(localStorage.getItem('wiremora.inspectorSplitPct'));
     return Number.isFinite(saved) && saved >= 20 && saved <= 80 ? saved : 46;
   });
   const [resizingAxis, setResizingAxis] = useState<'v' | 'h' | null>(null);
@@ -184,7 +184,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem('wireremora.inspectorHeight', String(Math.round(inspectorHeight)));
+      localStorage.setItem('wiremora.inspectorHeight', String(Math.round(inspectorHeight)));
     } catch {
       // ignore
     }
@@ -192,7 +192,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem('wireremora.inspectorMinimized', inspectorMinimized ? '1' : '0');
+      localStorage.setItem('wiremora.inspectorMinimized', inspectorMinimized ? '1' : '0');
     } catch {
       // ignore
     }
@@ -200,7 +200,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem('wireremora.inspectorSplitPct', String(Math.round(inspectorSplitPct)));
+      localStorage.setItem('wiremora.inspectorSplitPct', String(Math.round(inspectorSplitPct)));
     } catch {
       // ignore
     }
@@ -501,9 +501,9 @@ export const App: React.FC = () => {
         window.history.replaceState(null, '', targetHash);
       }
       if (activeTab === 'sessions' && selectedSessionId) {
-        document.title = `#S${selectedSessionId} — WireRemora`;
+        document.title = `#S${selectedSessionId} — WireMora`;
       } else {
-        document.title = 'WireRemora — Web Packet & Session Analyzer';
+        document.title = 'WireMora — Web Packet & Session Analyzer';
       }
     } catch {
       // ignore

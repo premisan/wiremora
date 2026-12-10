@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 
 export type Lang = 'en' | 'ko';
 
-const LANG_STORAGE_KEY = 'wireremora.lang';
+const LANG_STORAGE_KEY = 'wiremora.lang';
 
 export function detectInitialLang(): Lang {
   try {
@@ -50,7 +50,7 @@ const en = {
   'topbar.truncatedTitle': 'Reached packet limit ({max}). Restart with --max-packets 0 for unlimited.',
 
   // Local File Open
-  'localFile.nativeUnsupported': 'OS native file picker is unavailable in this environment. Open via CLI: `wireremora <file.pcapng>`.',
+  'localFile.nativeUnsupported': 'OS native file picker is unavailable in this environment. Open via CLI: `wiremora <file.pcapng>`.',
   'localFile.indexingBanner': 'Reading & indexing local file directly from disk:',
 
   // Live Capture Modal
@@ -61,7 +61,7 @@ const en = {
   'live.bpfPlaceholder': 'e.g. tcp port 80 or 443, host 192.168.1.1, udp port 53',
   'live.resetBeforeStart': 'Clear existing packets before starting capture',
   'live.lastError': 'Recent capture error: {err}',
-  'live.permissionHint': 'On macOS, if ChmodBPF permissions are not set, you can run `sudo wireremora -i {iface}`.',
+  'live.permissionHint': 'On macOS, if ChmodBPF permissions are not set, you can run `sudo wiremora -i {iface}`.',
   'live.cancel': 'Cancel',
   'live.start': 'Start Capture',
   'live.ifaceFetchError': 'Failed to list network interfaces',
@@ -154,7 +154,7 @@ const en = {
 
   // PacketTable
   'table.emptyTitle': 'No packets to display',
-  'table.emptyDesc': 'Open a local PCAP / PCAPNG file directly from disk, stream via stdin (e.g. tcpdump -U -w - | wireremora -), or start a live capture.',
+  'table.emptyDesc': 'Open a local PCAP / PCAPNG file directly from disk, stream via stdin (e.g. tcpdump -U -w - | wiremora -), or start a live capture.',
   'table.startLiveBtn': 'Start Live Capture',
   'table.openFileBtn': 'Open Local File',
   'table.colMarkTitle': 'Packet Marker (Shortcut: M)',
@@ -320,7 +320,7 @@ const ko: Record<I18nKey, string> = {
   'topbar.truncatedTitle': '최대 패킷 수({max}개) 상한에 도달했습니다. 무제한으로 열려면 --max-packets 0 옵션으로 실행하세요.',
 
   // Local File Open
-  'localFile.nativeUnsupported': '현재 환경에서는 OS 파일 선택 창을 사용할 수 없습니다. CLI에서 `wireremora <파일경로>`로 열어주세요.',
+  'localFile.nativeUnsupported': '현재 환경에서는 OS 파일 선택 창을 사용할 수 없습니다. CLI에서 `wiremora <파일경로>`로 열어주세요.',
   'localFile.indexingBanner': '로컬 디스크에서 직접 읽고 인덱싱 중:',
 
   // Live Capture Modal
@@ -331,7 +331,7 @@ const ko: Record<I18nKey, string> = {
   'live.bpfPlaceholder': '예: tcp port 80 or 443, host 192.168.1.1, udp port 53',
   'live.resetBeforeStart': '캡처 시작 시 기존 패킷 목록 초기화',
   'live.lastError': '최근 캡처 오류: {err}',
-  'live.permissionHint': 'macOS에서는 Wireshark ChmodBPF 권한이 없거나 root 권한이 필요한 경우 `sudo wireremora -i {iface}`로 실행할 수 있습니다.',
+  'live.permissionHint': 'macOS에서는 Wireshark ChmodBPF 권한이 없거나 root 권한이 필요한 경우 `sudo wiremora -i {iface}`로 실행할 수 있습니다.',
   'live.cancel': '취소',
   'live.start': '캡처 시작',
   'live.ifaceFetchError': '인터페이스 조회 실패',
@@ -424,7 +424,7 @@ const ko: Record<I18nKey, string> = {
 
   // PacketTable
   'table.emptyTitle': '표시할 패킷이 없습니다',
-  'table.emptyDesc': '로컬 PCAP / PCAPNG 파일을 디스크에서 직접 열거나, 표준 입력(예: tcpdump -U -w - | wireremora -) 또는 실시간 캡처로 분석을 시작하세요.',
+  'table.emptyDesc': '로컬 PCAP / PCAPNG 파일을 디스크에서 직접 열거나, 표준 입력(예: tcpdump -U -w - | wiremora -) 또는 실시간 캡처로 분석을 시작하세요.',
   'table.startLiveBtn': '실시간 캡처 시작',
   'table.openFileBtn': '로컬 파일 열기',
   'table.colMarkTitle': '패킷 마커 (단축키 M)',

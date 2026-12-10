@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/premisan/wireremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/pcapio"
 )
 
 // Dissect parses a RawPacket across all layers, building the full protocol tree

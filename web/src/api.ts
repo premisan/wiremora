@@ -149,7 +149,7 @@ export const api = {
   },
 };
 
-export function defaultSaveFilename(prefix = 'wireremora', ext: 'pcapng' | 'pcap' = 'pcapng'): string {
+export function defaultSaveFilename(prefix = 'wiremora', ext: 'pcapng' | 'pcap' = 'pcapng'): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

@@ -12,7 +12,7 @@ interface SearchViewProps {
   onOpenFollowStream: (sessionId: number) => void;
 }
 
-const SEARCH_HISTORY_KEY = 'wireremora.searchHistory.v1';
+const SEARCH_HISTORY_KEY = 'wiremora.searchHistory.v1';
 const MAX_HISTORY = 30;
 
 function loadSearchHistory(): SearchHistoryItem[] {

@@ -1,6 +1,6 @@
 .PHONY: build build-web build-go test clean install uninstall
 
-BINARY := wireremora
+BINARY := wiremora
 INSTALL_DIR ?= $(HOME)/.local/bin
 
 build: build-web build-go
@@ -10,7 +10,7 @@ build-web:
 	touch internal/webui/dist/.gitkeep
 
 build-go:
-	go build -o $(BINARY) ./cmd/wireremora
+	go build -o $(BINARY) ./cmd/wiremora
 
 test:
 	go test -v -race ./...

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/premisan/wireremora/internal/pcapio"
-	"github.com/premisan/wireremora/internal/server"
-	"github.com/premisan/wireremora/internal/store"
-	"github.com/premisan/wireremora/internal/webui"
+	"github.com/premisan/wiremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/server"
+	"github.com/premisan/wiremora/internal/store"
+	"github.com/premisan/wiremora/internal/webui"
 )
 
 func doReq(h http.Handler, method, target string, body []byte) *httptest.ResponseRecorder {
@@ -30,7 +30,7 @@ func TestServerEndpoints(t *testing.T) {
 
 	// 0. Embedded Web UI index.html served cleanly
 	rec := doReq(h, http.MethodGet, "/", nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "WireRemora") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "WireMora") {
 		t.Fatalf("GET / failed to serve embedded UI: status=%d", rec.Code)
 	}
 

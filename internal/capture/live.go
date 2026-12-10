@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/premisan/wireremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/pcapio"
 )
 
 // InterfaceInfo describes a network interface selectable for live capture.

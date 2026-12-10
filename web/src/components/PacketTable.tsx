@@ -51,7 +51,7 @@ const DEFAULT_COL_WIDTHS: Record<ColKey, number> = {
   actions: 92,
 };
 
-const COL_WIDTHS_KEY = 'wireremora.colWidths.v1';
+const COL_WIDTHS_KEY = 'wiremora.colWidths.v1';
 const ROW_HEIGHT = 29;
 const HEADER_HEIGHT = 29;
 const OVERSCAN = 16;
@@ -91,7 +91,7 @@ function calcTotalWidth(w: Record<ColKey, number>): number {
   );
 }
 
-export const PACKET_SCROLL_KEY = 'wireremora.packetScrollTop';
+export const PACKET_SCROLL_KEY = 'wiremora.packetScrollTop';
 
 export const PacketTable: React.FC<PacketTableProps> = ({
   totalRows,

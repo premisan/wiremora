@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/premisan/wireremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/pcapio"
 )
 
 // rawEntry indexes a single packet's raw wire bytes in the disk backing file (28 bytes/packet).
@@ -38,7 +38,7 @@ func (b *rawBacking) ensureFile() error {
 	if b.file != nil {
 		return nil
 	}
-	f, err := os.CreateTemp("", "wireremora-raw-*.bin")
+	f, err := os.CreateTemp("", "wiremora-raw-*.bin")
 	if err != nil {
 		return err
 	}

@@ -46,7 +46,7 @@ interface Suggestion {
   replaceStart: number;
 }
 
-const HISTORY_KEY = 'wireremora.filterHistory.v1';
+const HISTORY_KEY = 'wiremora.filterHistory.v1';
 const MAX_HISTORY = 30;
 const QUICK_PROTOS = ['HTTP', 'TLS', 'WS', 'DNS', 'TCP', 'UDP', 'ICMP', 'ARP', 'SYSLOG'];
 

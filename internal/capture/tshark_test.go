@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/premisan/wireremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/pcapio"
 )
 
 func TestDeepDissectWithTShark(t *testing.T) {
@@ -30,9 +30,9 @@ func TestPCAPNGCommentsReadableByTShark(t *testing.T) {
 		t.Skip("tshark not installed; skipping pcapng tshark test")
 	}
 	demo := pcapio.GenerateTestPackets()[:3]
-	demo[0].Comment = "[wireremora:mark] DNS timeout check"
+	demo[0].Comment = "[wiremora:mark] DNS timeout check"
 
-	tmp, err := os.CreateTemp("", "wireremora-ng-*.pcapng")
+	tmp, err := os.CreateTemp("", "wiremora-ng-*.pcapng")
 	if err != nil {
 		t.Fatalf("create temp file: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestPCAPNGCommentsReadableByTShark(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tshark read pcapng failed: %v", err)
 	}
-	if !strings.Contains(string(out), "[wireremora:mark] DNS timeout check") {
+	if !strings.Contains(string(out), "[wiremora:mark] DNS timeout check") {
 		t.Fatalf("expected tshark to read frame.comment, got: %q", string(out))
 	}
 }

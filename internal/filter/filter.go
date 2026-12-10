@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/premisan/wireremora/internal/dissect"
+	"github.com/premisan/wiremora/internal/dissect"
 )
 
 // Context provides optional session metadata and lazy raw-byte loader to the filter evaluator.

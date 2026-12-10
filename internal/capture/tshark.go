@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/premisan/wireremora/internal/dissect"
-	"github.com/premisan/wireremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/dissect"
+	"github.com/premisan/wiremora/internal/pcapio"
 )
 
 // TSharkStatus reports whether tshark is installed and usable on the host.
@@ -52,7 +52,7 @@ func DeepDissectPacket(raw *pcapio.RawPacket) ([]dissect.Layer, error) {
 		return nil, fmt.Errorf("tshark not found on system")
 	}
 
-	tmp, err := os.CreateTemp("", "wireremora-pkt-*.pcap")
+	tmp, err := os.CreateTemp("", "wiremora-pkt-*.pcap")
 	if err != nil {
 		return nil, err
 	}

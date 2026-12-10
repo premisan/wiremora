@@ -16,11 +16,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/premisan/wireremora/internal/nativepicker"
-	"github.com/premisan/wireremora/internal/pcapio"
-	"github.com/premisan/wireremora/internal/server"
-	"github.com/premisan/wireremora/internal/store"
-	"github.com/premisan/wireremora/internal/webui"
+	"github.com/premisan/wiremora/internal/nativepicker"
+	"github.com/premisan/wiremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/server"
+	"github.com/premisan/wiremora/internal/store"
+	"github.com/premisan/wiremora/internal/webui"
 )
 
 const version = "0.1.0"
@@ -58,16 +58,16 @@ func main() {
 	flag.BoolVar(&showVer, "version", false, "Print version and exit")
 
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, `WireRemora v%s — Web-based Real-time Packet & Session Analyzer
+		fmt.Fprintf(os.Stderr, `WireMora v%s — Web-based Real-time Packet & Session Analyzer
 
 Usage:
-  wireremora [flags] [capture.pcap | -]
+  wiremora [flags] [capture.pcap | -]
 
 Examples:
-  wireremora                         # Start web UI on http://127.0.0.1:8088
-  wireremora capture.pcapng          # Open and analyze a saved capture file
-  wireremora -i en0 -p 9090          # Live capture on en0, serve UI on port 9090
-  tcpdump -U -w - | wireremora -     # Stream live PCAP from stdin
+  wiremora                         # Start web UI on http://127.0.0.1:8088
+  wiremora capture.pcapng          # Open and analyze a saved capture file
+  wiremora -i en0 -p 9090          # Live capture on en0, serve UI on port 9090
+  tcpdump -U -w - | wiremora -     # Stream live PCAP from stdin
 
 Flags:
 `, version)
@@ -77,7 +77,7 @@ Flags:
 	flag.Parse()
 
 	if showVer {
-		fmt.Printf("wireremora v%s\n", version)
+		fmt.Printf("wiremora v%s\n", version)
 		return
 	}
 
@@ -128,7 +128,7 @@ Flags:
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	log.Printf("WireRemora v%s listening at %s", version, url)
+	log.Printf("WireMora v%s listening at %s", version, url)
 	if st.Status().TShark.Available {
 		log.Printf("Hybrid engine: built-in fast dissector + %s", st.Status().TShark.Version)
 	} else {
@@ -158,7 +158,7 @@ Flags:
 	}()
 
 	nativepicker.RunMainLoop(stopCh)
-	log.Printf("Shutting down WireRemora...")
+	log.Printf("Shutting down WireMora...")
 	st.StopLive()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/premisan/wireremora/internal/nativepicker"
+	"github.com/premisan/wiremora/internal/nativepicker"
 )
 
 func expandLocalPath(raw string) (string, error) {

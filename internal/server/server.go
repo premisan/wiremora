@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/premisan/wireremora/internal/capture"
-	"github.com/premisan/wireremora/internal/search"
-	"github.com/premisan/wireremora/internal/store"
+	"github.com/premisan/wiremora/internal/capture"
+	"github.com/premisan/wiremora/internal/search"
+	"github.com/premisan/wiremora/internal/store"
 )
 
-// Server exposes the WireRemora HTTP/SSE API and serves the embedded React web UI.
+// Server exposes the WireMora HTTP/SSE API and serves the embedded React web UI.
 type Server struct {
 	store *store.Store
 	uiFS  fs.FS
@@ -208,7 +208,7 @@ func sanitizeExportFilename(name, format string) string {
 	name = strings.TrimSpace(name)
 	name = strings.NewReplacer("\"", "", "\r", "", "\n", "", "/", "_", "\\", "_").Replace(name)
 	if name == "" {
-		return fmt.Sprintf("wireremora-%s%s", time.Now().Format("2006-01-02_15-04-05"), ext)
+		return fmt.Sprintf("wiremora-%s%s", time.Now().Format("2006-01-02_15-04-05"), ext)
 	}
 	if !strings.HasSuffix(strings.ToLower(name), ".pcap") && !strings.HasSuffix(strings.ToLower(name), ".pcapng") {
 		name += ext

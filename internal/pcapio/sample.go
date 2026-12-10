@@ -66,7 +66,7 @@ func GenerateTestPackets() []*RawPacket {
 	sSeq++
 	emit(advance(2), buildTCPFrame(clientMAC, gwMAC, clientIP, authIP, 51402, 8080, cSeq, sSeq, tcpACK, nil))
 
-	req1 := []byte("POST /api/v1/auth/login HTTP/1.1\r\nHost: auth.example.test:8080\r\nContent-Type: application/json\r\nUser-Agent: WireRemora-Test/1.0\r\nContent-Length: 56\r\n\r\n{\"username\":\"user@example.test\",\"scope\":\"read:packets\"}")
+	req1 := []byte("POST /api/v1/auth/login HTTP/1.1\r\nHost: auth.example.test:8080\r\nContent-Type: application/json\r\nUser-Agent: WireMora-Test/1.0\r\nContent-Length: 56\r\n\r\n{\"username\":\"user@example.test\",\"scope\":\"read:packets\"}")
 	emit(advance(8), buildTCPFrame(clientMAC, gwMAC, clientIP, authIP, 51402, 8080, cSeq, sSeq, tcpPSH|tcpACK, req1))
 	cSeq += uint32(len(req1))
 	emit(advance(3), buildTCPFrame(gwMAC, clientMAC, authIP, clientIP, 8080, 51402, sSeq, cSeq, tcpACK, nil))
@@ -172,15 +172,15 @@ func GenerateTestPackets() []*RawPacket {
 
 	// 7. ICMP Echo Request & Reply
 	for seq := uint16(1); seq <= 3; seq++ {
-		emit(advance(180), buildICMPFrame(clientMAC, gwMAC, clientIP, pingIP, 8, 0, 0x1337, seq, []byte("wireremora-ping-probe")))
-		emit(advance(11+int(seq)*2), buildICMPFrame(gwMAC, clientMAC, pingIP, clientIP, 0, 0, 0x1337, seq, []byte("wireremora-ping-probe")))
+		emit(advance(180), buildICMPFrame(clientMAC, gwMAC, clientIP, pingIP, 8, 0, 0x1337, seq, []byte("wiremora-ping-probe")))
+		emit(advance(11+int(seq)*2), buildICMPFrame(gwMAC, clientMAC, pingIP, clientIP, 0, 0, 0x1337, seq, []byte("wiremora-ping-probe")))
 	}
 
 	// 8. UDP Telemetry / Syslog Stream
 	metrics := []string{
-		`<134>remora-agent[412]: host=edge-node-01 cpu=38.4% mem=64.2% rx_mbps=124.5 status=healthy`,
-		`<134>remora-agent[412]: host=edge-node-01 cpu=41.9% mem=65.0% rx_mbps=148.2 status=healthy`,
-		`<132>remora-agent[412]: host=edge-node-01 cpu=79.1% mem=74.8% rx_mbps=310.7 status=degraded reason=database_timeout`,
+		`<134>wiremora-agent[412]: host=edge-node-01 cpu=38.4% mem=64.2% rx_mbps=124.5 status=healthy`,
+		`<134>wiremora-agent[412]: host=edge-node-01 cpu=41.9% mem=65.0% rx_mbps=148.2 status=healthy`,
+		`<132>wiremora-agent[412]: host=edge-node-01 cpu=79.1% mem=74.8% rx_mbps=310.7 status=degraded reason=database_timeout`,
 	}
 	for _, m := range metrics {
 		emit(advance(290), buildUDPFrame(clientMAC, gwMAC, clientIP, telemetryIP, 49812, 5140, []byte(m)))

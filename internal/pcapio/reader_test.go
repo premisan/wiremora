@@ -102,8 +102,8 @@ func TestPCAPNGReader(t *testing.T) {
 
 func TestWritePCAPNGWithCommentsRoundTrip(t *testing.T) {
 	demo := GenerateTestPackets()[:5]
-	demo[0].Comment = "[wireremora:mark] 타임아웃 시작점"
-	demo[2].Comment = "[wireremora:mark]"
+	demo[0].Comment = "[wiremora:mark] 타임아웃 시작점"
+	demo[2].Comment = "[wiremora:mark]"
 
 	var buf bytes.Buffer
 	if err := WritePCAPNG(&buf, LinkTypeEthernet, demo); err != nil {
@@ -128,13 +128,13 @@ func TestWritePCAPNGWithCommentsRoundTrip(t *testing.T) {
 	if len(got) != len(demo) {
 		t.Fatalf("expected %d packets, got %d", len(demo), len(got))
 	}
-	if got[0].Comment != "[wireremora:mark] 타임아웃 시작점" {
+	if got[0].Comment != "[wiremora:mark] 타임아웃 시작점" {
 		t.Fatalf("packet 0 comment mismatch: %q", got[0].Comment)
 	}
 	if got[1].Comment != "" {
 		t.Fatalf("packet 1 expected empty comment, got %q", got[1].Comment)
 	}
-	if got[2].Comment != "[wireremora:mark]" {
+	if got[2].Comment != "[wiremora:mark]" {
 		t.Fatalf("packet 2 comment mismatch: %q", got[2].Comment)
 	}
 }

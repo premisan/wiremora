@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/premisan/wireremora/internal/dissect"
+	"github.com/premisan/wiremora/internal/dissect"
 )
 
 // Mode selects how the query is matched against packets.

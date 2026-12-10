@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/premisan/wireremora/internal/capture"
-	"github.com/premisan/wireremora/internal/dissect"
-	"github.com/premisan/wireremora/internal/filter"
-	"github.com/premisan/wireremora/internal/pcapio"
-	"github.com/premisan/wireremora/internal/search"
-	"github.com/premisan/wireremora/internal/session"
+	"github.com/premisan/wiremora/internal/capture"
+	"github.com/premisan/wiremora/internal/dissect"
+	"github.com/premisan/wiremora/internal/filter"
+	"github.com/premisan/wiremora/internal/pcapio"
+	"github.com/premisan/wiremora/internal/search"
+	"github.com/premisan/wiremora/internal/session"
 )
 
 // EventType identifies live SSE notifications sent to browser clients.
@@ -687,7 +687,7 @@ func (s *Store) Search(q search.Query) ([]search.Hit, error) {
 	return search.Execute(pkts, q)
 }
 
-const markCommentPrefix = "[wireremora:mark]"
+const markCommentPrefix = "[wiremora:mark]"
 
 func applyRawCommentToPacket(pkt *dissect.Packet, comment string) {
 	c := strings.TrimSpace(comment)
