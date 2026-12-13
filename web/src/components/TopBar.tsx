@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   BarChart3,
   Download,
   FileX2,
@@ -203,7 +202,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="topbar-left">
           <div className="brand">
             <div className="brand-logo" title="WireMora">
-              <Activity size={16} />
+              <img src="/icon.png" alt="WireMora" className="brand-logo-img" />
             </div>
             <div className="brand-title">WireMora</div>
           </div>
