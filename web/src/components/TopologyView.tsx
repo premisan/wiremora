@@ -28,7 +28,7 @@ import { PROTOCOL_FILTER_PRESETS, api, formatBytes, protocolColor, stateBadgeCla
 import { useI18n, type I18nKey } from '../i18n';
 import type { SessionInfo, TopologyData, TopologyEdge, TopologyNode } from '../types';
 
-type LayoutMode = 'radial' | 'force' | 'circle';
+type LayoutMode = 'force' | 'radial' | 'circle';
 type MetricMode = 'bytes' | 'packets';
 
 const LIVE_THROTTLE_MS = 1600;
@@ -698,8 +698,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const [protocolFilter, setProtocolFilter] = useState('');
   const [anomalyOnly, setAnomalyOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  // Default to structured radial layout for clean, predictable readability even during live capture
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('radial');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('force');
   const [metricMode, setMetricMode] = useState<MetricMode>('bytes');
   const [showHostnames, setShowHostnames] = useState(true);
   const [motionEnabled, setMotionEnabled] = useState<boolean>(() => {
@@ -1574,16 +1573,16 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
         <div className="topology-toolbar-group">
           <div className="topology-segmented" role="group" aria-label="Layout mode">
-            {(['radial', 'force', 'circle'] as LayoutMode[]).map((mode) => (
+            {(['force', 'radial', 'circle'] as LayoutMode[]).map((mode) => (
               <button
                 key={mode}
                 className={`topology-seg-btn ${layoutMode === mode ? 'active' : ''}`}
                 onClick={() => setLayoutMode(mode)}
               >
-                {mode === 'radial'
-                  ? t('topology.layoutRadial')
-                  : mode === 'force'
-                    ? t('topology.layoutForce')
+                {mode === 'force'
+                  ? t('topology.layoutForce')
+                  : mode === 'radial'
+                    ? t('topology.layoutRadial')
                     : t('topology.layoutCircle')}
               </button>
             ))}
@@ -1800,24 +1799,30 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const forwardPath = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
                     const reversePath = `M ${x2.toFixed(1)} ${y2.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
 
-                    // Dynamic particle speed: faster when active/heavy, calmer when quiet
+                    const isLiveIdle = isLive && !hasLiveBurst && !isSelected && !isHovered;
+
+                    // Dynamic particle speed: faster when active/heavy; idle links stay static during live capture
                     const trafficRatio = Math.log1p(edgeTraffic(edge, metricMode)) / Math.log1p(maxEdgeTraffic);
                     const baseDur = hasLiveBurst
                       ? Math.max(1.05, 1.75 - Math.min(0.6, Math.log1p(act.deltaTotal) * 0.14))
-                      : isLive
-                        ? 4.6 - trafficRatio * 1.4
-                        : 4.0 - trafficRatio * 2.1;
+                      : 4.0 - trafficRatio * 2.1;
                     const showParticles =
                       motionEnabled &&
                       !isDragging &&
                       !isInterpolating &&
                       !dimmed &&
+                      !isLiveIdle &&
                       len > 48 &&
                       (animatedEdgeIds.has(edge.id) || isSelected || isHovered || hasLiveBurst);
                     const showFwdParticle =
-                      showParticles && (!isLive || hasLiveBurst || isSelected || isHovered || (act?.deltaS2T ?? 0) > 0 || edge.packetsS2T > 0);
+                      showParticles &&
+                      (isLive
+                        ? (act?.deltaS2T ?? 0) > 0 || (edge.packetsS2T > 0 && (isSelected || isHovered))
+                        : edge.packetsS2T > 0);
                     const showRevParticle =
-                      showParticles && isBidi && (!isLive || (act?.deltaT2S ?? 0) > 0 || isSelected || isHovered);
+                      showParticles &&
+                      isBidi &&
+                      (isLive ? (act?.deltaT2S ?? 0) > 0 || isSelected || isHovered : true);
 
                     const phaseOffset = ((hashString(edge.id) % 100) / 100) * baseDur;
 
@@ -1842,8 +1847,8 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                           strokeWidth={Math.max(15, strokeWidth + 10)}
                         />
 
-                        {/* Glow halo when selected, hovered, live burst, or anomalous */}
-                        {(isSelected || isHovered || hasLiveBurst || (edge.anomalyCount > 0 && !dimmed)) && (
+                        {/* Glow halo when selected, hovered, live burst, or active anomaly */}
+                        {(isSelected || isHovered || hasLiveBurst || (edge.anomalyCount > 0 && !dimmed && !isLiveIdle)) && (
                           <path
                             d={forwardPath}
                             fill="none"
@@ -1859,9 +1864,15 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                           d={forwardPath}
                           fill="none"
                           stroke={baseColor}
-                          strokeWidth={isSelected || isHovered ? strokeWidth + 1 : strokeWidth}
+                          strokeWidth={isSelected || isHovered ? strokeWidth + 1 : isLiveIdle ? Math.max(1.2, strokeWidth * 0.85) : strokeWidth}
                           strokeOpacity={
-                            dimmed ? 0.13 : isSelected || isHovered || isHighlighted || hasLiveBurst ? 0.94 : 0.56
+                            dimmed
+                              ? 0.12
+                              : isSelected || isHovered || isHighlighted || hasLiveBurst
+                                ? 0.94
+                                : isLiveIdle
+                                  ? 0.28
+                                  : 0.56
                           }
                           strokeDasharray={
                             edge.anomalyCount > 0
@@ -1871,14 +1882,14 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                                 : undefined
                           }
                           className={
-                            motionEnabled && (isSelected || isHovered || edge.anomalyCount > 0)
+                            motionEnabled && (isSelected || isHovered || (edge.anomalyCount > 0 && !isLiveIdle))
                               ? 'topology-edge-animated'
                               : undefined
                           }
                           strokeLinecap="round"
                         />
 
-                        {/* Subtle animated flowing shimmer overlay on active/heavy links */}
+                        {/* Subtle animated flowing shimmer overlay on active/focused links */}
                         {motionEnabled && !dimmed && (hasLiveBurst || isSelected || isHovered) && (
                           <path
                             d={forwardPath}
@@ -1898,7 +1909,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                             r={hasLiveBurst || isSelected ? 3.5 : 2.6}
                             fill={baseColor}
                             filter="url(#topo-glow)"
-                            opacity={hasLiveBurst || isSelected || isHovered ? 1 : isLive ? 0.55 : 0.85}
+                            opacity={hasLiveBurst || isSelected || isHovered ? 1 : 0.85}
                             style={{ pointerEvents: 'none' }}
                           >
                             <animateMotion
@@ -1955,7 +1966,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                               strokeWidth={1.7}
                               strokeLinecap="round"
                               strokeLinejoin="round"
-                              opacity={isSelected || isHovered ? 1 : 0.78}
+                              opacity={isSelected || isHovered || hasLiveBurst ? 0.96 : isLiveIdle ? 0.32 : 0.78}
                             />
                             {isBidi && (
                               <path
@@ -1965,7 +1976,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                                 strokeWidth={1.35}
                                 strokeLinecap="round"
                                 strokeLinejoin="round"
-                                opacity={0.58}
+                                opacity={isLiveIdle ? 0.24 : 0.58}
                               />
                             )}
                           </g>
@@ -2018,6 +2029,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const nodeColor = node.anomalyCount > 0 ? 'var(--rose)' : ringColor;
                     const deltaPkts = nodeActivity[node.id] ?? 0;
                     const isNewlyJoined = newlyJoinedIds.has(node.id);
+                    const isLiveIdleNode = isLive && deltaPkts === 0 && !isNewlyJoined && !isSelected && !isHovered;
                     const isHubOrInfra =
                       node.role === 'gateway' ||
                       node.role === 'dns' ||
@@ -2061,7 +2073,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                           )}
 
                           {/* Anomaly pulsing beacon halo */}
-                          {motionEnabled && !dimmed && node.anomalyCount > 0 && (
+                          {motionEnabled && !dimmed && !isLiveIdleNode && node.anomalyCount > 0 && (
                             <circle
                               r={r + 4}
                               fill="none"
@@ -2072,8 +2084,8 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                             />
                           )}
 
-                          {/* Graceful rotating orbital ring on hub / infra / selected nodes */}
-                          {motionEnabled && !dimmed && (isHubOrInfra || isSelected) && (
+                          {/* Graceful rotating orbital ring on hub / infra / selected / active nodes */}
+                          {motionEnabled && !dimmed && !isLiveIdleNode && (isHubOrInfra || isSelected || deltaPkts > 0) && (
                             <circle
                               r={r + 5.5}
                               fill="none"
@@ -2117,7 +2129,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                           <circle r={Math.max(4, r - 2.5)} fill="url(#topo-node-gloss)" />
 
                           {/* Animated role icon glyph */}
-                          {renderRoleGlyph(node.role, nodeColor, motionEnabled && !dimmed)}
+                          {renderRoleGlyph(node.role, nodeColor, motionEnabled && !dimmed && !isLiveIdleNode)}
 
                           {/* Anomaly indicator badge */}
                           {node.anomalyCount > 0 && (
