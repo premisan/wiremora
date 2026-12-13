@@ -12,6 +12,7 @@ package nativepicker
 #include <string.h>
 
 static NSURL *lastDirURL = nil;
+static NSMenu *wrMainMenu = nil;
 
 static int wrHasGUISession(void) {
 	CFDictionaryRef dict = CGSessionCopyCurrentDictionary();
@@ -22,15 +23,15 @@ static int wrHasGUISession(void) {
 	return 1;
 }
 
-static void wrInitAppKit(void) {
-	@autoreleasepool {
-		NSApplication *app = [NSApplication sharedApplication];
-		[app setActivationPolicy:NSApplicationActivationPolicyAccessory];
-
-		// Register standard Edit key equivalents so Cmd+C/V/X/A/Z work inside
-		// NSSavePanel / NSOpenPanel text fields even when launched as a CLI process.
+static void wrSetupMainMenu(NSApplication *app) {
+	if (wrMainMenu == nil) {
 		NSMenu *mainMenu = [[NSMenu alloc] init];
+
+		// AppKit requires the first menu item (Application menu) to have a submenu
+		// for key equivalents in subsequent menus (Edit) to be routed reliably.
 		NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
+		NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"WireMora"];
+		[appMenuItem setSubmenu:appMenu];
 		[mainMenu addItem:appMenuItem];
 
 		NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
@@ -45,9 +46,18 @@ static void wrInitAppKit(void) {
 		[editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
 		[editMenuItem setSubmenu:editMenu];
 		[mainMenu addItem:editMenuItem];
-		[app setMainMenu:mainMenu];
 
+		wrMainMenu = mainMenu;
+	}
+	[app setMainMenu:wrMainMenu];
+}
+
+static void wrInitAppKit(void) {
+	@autoreleasepool {
+		NSApplication *app = [NSApplication sharedApplication];
+		[app setActivationPolicy:NSApplicationActivationPolicyAccessory];
 		[app finishLaunching];
+		wrSetupMainMenu(app);
 	}
 }
 
@@ -59,6 +69,20 @@ static void wrDrainEvents(void) {
 	                                     dequeue:YES]) != nil) {
 		[NSApp sendEvent:event];
 	}
+}
+
+static NSModalResponse wrRunPanelModal(NSSavePanel *panel) {
+	// Temporarily promote to Regular activation policy so macOS activates WireMora's
+	// mainMenu (Edit: Cut/Copy/Paste/Select All/Undo/Redo) for the out-of-process
+	// NSSavePanel / NSOpenPanel without triggering NSBeep on Command shortcuts.
+	[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+	wrSetupMainMenu(NSApp);
+	[NSApp activateIgnoringOtherApps:YES];
+	NSModalResponse resp = [panel runModal];
+	[panel orderOut:nil];
+	[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+	wrDrainEvents();
+	return resp;
 }
 
 static char *wrPickFile(const char *promptCStr) {
@@ -78,8 +102,7 @@ static char *wrPickFile(const char *promptCStr) {
 			[panel setDirectoryURL:lastDirURL];
 		}
 
-		[NSApp activateIgnoringOtherApps:YES];
-		NSModalResponse resp = [panel runModal];
+		NSModalResponse resp = wrRunPanelModal(panel);
 
 		char *result = NULL;
 		if (resp == NSModalResponseOK) {
@@ -92,9 +115,6 @@ static char *wrPickFile(const char *promptCStr) {
 				}
 			}
 		}
-
-		[panel orderOut:nil];
-		wrDrainEvents();
 
 		if (prevApp != nil && ![prevApp isEqual:[NSRunningApplication currentApplication]]) {
 			[prevApp activateWithOptions:0];
@@ -121,8 +141,7 @@ static char *wrPickSaveFile(const char *promptCStr, const char *suggestedNameCSt
 			[panel setDirectoryURL:lastDirURL];
 		}
 
-		[NSApp activateIgnoringOtherApps:YES];
-		NSModalResponse resp = [panel runModal];
+		NSModalResponse resp = wrRunPanelModal(panel);
 
 		char *result = NULL;
 		if (resp == NSModalResponseOK) {
@@ -135,9 +154,6 @@ static char *wrPickSaveFile(const char *promptCStr, const char *suggestedNameCSt
 				}
 			}
 		}
-
-		[panel orderOut:nil];
-		wrDrainEvents();
 
 		if (prevApp != nil && ![prevApp isEqual:[NSRunningApplication currentApplication]]) {
 			[prevApp activateWithOptions:0];
