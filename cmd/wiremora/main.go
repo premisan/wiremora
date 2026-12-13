@@ -23,7 +23,10 @@ import (
 	"github.com/premisan/wiremora/internal/webui"
 )
 
-const version = "0.1.0"
+const (
+	version     = "0.1.0"
+	defaultPort = 19488
+)
 
 func init() {
 	// Pin main() to OS thread 0 so macOS native AppKit NSOpenPanel runs safely and instantaneously.
@@ -43,8 +46,8 @@ func main() {
 		showVer    bool
 	)
 
-	flag.IntVar(&port, "p", 8088, "HTTP server port")
-	flag.IntVar(&port, "port", 8088, "HTTP server port")
+	flag.IntVar(&port, "p", defaultPort, "HTTP server port")
+	flag.IntVar(&port, "port", defaultPort, "HTTP server port")
 	flag.StringVar(&host, "host", "127.0.0.1", "HTTP bind host")
 	flag.StringVar(&readFile, "r", "", "Read packets from a .pcap/.pcapng file")
 	flag.StringVar(&readFile, "read", "", "Read packets from a .pcap/.pcapng file")
@@ -64,13 +67,13 @@ Usage:
   wiremora [flags] [capture.pcap | -]
 
 Examples:
-  wiremora                         # Start web UI on http://127.0.0.1:8088
+  wiremora                         # Start web UI on http://127.0.0.1:%d
   wiremora capture.pcapng          # Open and analyze a saved capture file
   wiremora -i en0 -p 9090          # Live capture on en0, serve UI on port 9090
   tcpdump -U -w - | wiremora -     # Stream live PCAP from stdin
 
 Flags:
-`, version)
+`, version, defaultPort)
 		flag.PrintDefaults()
 	}
 

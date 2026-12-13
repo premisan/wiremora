@@ -51,7 +51,7 @@ go install github.com/premisan/wiremora/cmd/wiremora@latest
 ## Usage
 
 ```bash
-# Start web UI (opens http://127.0.0.1:8088 automatically)
+# Start web UI (opens http://127.0.0.1:19488 automatically)
 wiremora
 
 # Open and analyze a saved PCAP / PCAPNG file

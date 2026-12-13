@@ -25,6 +25,7 @@ import type { ActiveTab, EngineStatus, InterfaceInfo } from '../types';
 
 type MenuId = 'file' | 'capture' | 'view';
 const MENU_ORDER: MenuId[] = ['file', 'capture', 'view'];
+const GITHUB_URL = 'https://github.com/premisan/wiremora';
 
 interface TopBarProps {
   status: EngineStatus | null;
@@ -200,12 +201,18 @@ export const TopBar: React.FC<TopBarProps> = ({
     <>
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand">
-            <div className="brand-logo" title="Wiremora">
+          <a
+            className="brand"
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Wiremora GitHub"
+          >
+            <div className="brand-logo">
               <img src="/icon.png" alt="Wiremora" className="brand-logo-img" />
             </div>
             <div className="brand-title">Wiremora</div>
-          </div>
+          </a>
 
           <div className="brand-divider" aria-hidden="true" />
 

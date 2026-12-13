@@ -51,7 +51,7 @@ go install github.com/premisan/wiremora/cmd/wiremora@latest
 ## 사용법
 
 ```bash
-# 웹 UI 실행 (http://127.0.0.1:8088 자동 오픈)
+# 웹 UI 실행 (http://127.0.0.1:19488 자동 오픈)
 wiremora
 
 # 저장된 PCAP / PCAPNG 파일 분석
