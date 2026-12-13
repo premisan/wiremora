@@ -20,6 +20,16 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export interface ExportParams {
+  filter?: string;
+  session?: number | null;
+  protocol?: string;
+  anomaly?: boolean;
+  marked?: boolean;
+  filename?: string;
+  format?: 'pcapng' | 'pcap';
+}
+
 export const api = {
   getStatus: () => request<EngineStatus>('/api/status'),
 
@@ -149,16 +159,33 @@ export const api = {
     return request<TopologyData>(q ? `/api/topology?${q}` : '/api/topology');
   },
 
-  exportUrl: (filter?: string, session?: number | null, filename?: string, format: 'pcapng' | 'pcap' = 'pcapng') => {
+  exportUrl: (params: ExportParams) => {
+    const format = params.format ?? 'pcapng';
     const sp = new URLSearchParams();
-    if (filter) sp.set('filter', filter);
-    if (session) sp.set('session', String(session));
-    if (filename) sp.set('filename', filename);
+    if (params.filter) sp.set('filter', params.filter);
+    if (params.session) sp.set('session', String(params.session));
+    if (params.protocol) sp.set('protocol', params.protocol);
+    if (params.anomaly) sp.set('anomaly', '1');
+    if (params.marked) sp.set('marked', '1');
+    if (params.filename) sp.set('filename', params.filename);
     sp.set('format', format);
     const endpoint = format === 'pcap' ? '/api/export.pcap' : '/api/export.pcapng';
     return `${endpoint}?${sp.toString()}`;
   },
 };
+
+export function buildExportPrefix(sourceName?: string, filteredOnly = false): string {
+  let base = (sourceName || '').trim();
+  if (!base || base.toLowerCase() === 'empty') {
+    base = 'wiremora';
+  } else {
+    base = base.replace(/^live:\s*/i, 'live-');
+    base = base.replace(/\.(pcapng|pcap|cap)$/i, '');
+    base = base.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!base) base = 'wiremora';
+  }
+  return filteredOnly ? `${base}-filtered` : base;
+}
 
 export function defaultSaveFilename(prefix = 'wiremora', ext: 'pcapng' | 'pcap' = 'pcapng'): string {
   const d = new Date();

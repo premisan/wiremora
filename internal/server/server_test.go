@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -254,5 +255,72 @@ func TestServerEndpoints(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &pkt3)
 	if pkt3.Marked {
 		t.Fatalf("expected pkt 3 unmarked after pcapng restore")
+	}
+
+	// 9. Export filtered packet list (protocol, marked, anomaly, display filter) to PCAPNG
+	//    and verify exported count matches /api/packets query exactly.
+	rec = doReq(h, http.MethodGet, "/api/packets?protocol=HTTP", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/packets?protocol=HTTP failed: status=%d", rec.Code)
+	}
+	var httpQueryRes struct {
+		Total   int `json:"total"`
+		Matched int `json:"matched"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &httpQueryRes)
+	if httpQueryRes.Matched == 0 || httpQueryRes.Matched >= httpQueryRes.Total {
+		t.Fatalf("expected strict HTTP subset, got %+v", httpQueryRes)
+	}
+
+	rec = doReq(h, http.MethodGet, "/api/export.pcapng?protocol=HTTP&filename=http-only.pcapng", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/export.pcapng?protocol=HTTP failed: status=%d", rec.Code)
+	}
+	if gotHdr := rec.Header().Get("X-Exported-Packets"); gotHdr != strconv.Itoa(httpQueryRes.Matched) {
+		t.Fatalf("expected X-Exported-Packets=%d, got %q", httpQueryRes.Matched, gotHdr)
+	}
+	httpRd, err := pcapio.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("NewReader on filtered HTTP pcapng failed: %v", err)
+	}
+	httpExportCount := 0
+	for {
+		_, err := httpRd.NextPacket()
+		if err != nil {
+			break
+		}
+		httpExportCount++
+	}
+	if httpExportCount != httpQueryRes.Matched {
+		t.Fatalf("expected %d exported HTTP packets, got %d", httpQueryRes.Matched, httpExportCount)
+	}
+
+	// Verify marked=1 filter export returns only the 2 marked packets
+	rec = doReq(h, http.MethodGet, "/api/export.pcapng?marked=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/export.pcapng?marked=1 failed: status=%d", rec.Code)
+	}
+	if gotHdr := rec.Header().Get("X-Exported-Packets"); gotHdr != "2" {
+		t.Fatalf("expected X-Exported-Packets=2 for marked=1, got %q", gotHdr)
+	}
+
+	// Verify anomaly=1 filter export matches /api/packets?anomaly=1
+	rec = doReq(h, http.MethodGet, "/api/packets?anomaly=1", nil)
+	var anomQueryRes struct {
+		Matched int `json:"matched"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &anomQueryRes)
+	rec = doReq(h, http.MethodGet, "/api/export.pcapng?anomaly=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/export.pcapng?anomaly=1 failed: status=%d", rec.Code)
+	}
+	if gotHdr := rec.Header().Get("X-Exported-Packets"); gotHdr != strconv.Itoa(anomQueryRes.Matched) {
+		t.Fatalf("expected X-Exported-Packets=%d for anomaly=1, got %q", anomQueryRes.Matched, gotHdr)
+	}
+
+	// Verify invalid filter expression returns 400 Bad Request
+	rec = doReq(h, http.MethodGet, "/api/export.pcapng?filter=ip===", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid export filter, got %d", rec.Code)
 	}
 }

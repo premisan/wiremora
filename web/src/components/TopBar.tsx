@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  Download,
   FileX2,
   FolderOpen,
   GitBranch,
@@ -19,7 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { api, defaultSaveFilename, formatBytes } from '../api';
+import { api, formatBytes } from '../api';
 import { useI18n } from '../i18n';
 import type { ActiveTab, EngineStatus, InterfaceInfo } from '../types';
 
@@ -34,8 +35,11 @@ interface TopBarProps {
   onOpenLocalFile: () => void;
   pickingLocalFile?: boolean;
   onNotify: (msg: string) => void;
-  filterExpr: string;
-  sessionFilter: number | null;
+  onExportPackets: (opts: { filteredOnly: boolean; format: 'pcapng' | 'pcap' }) => void;
+  exporting?: boolean;
+  hasActiveFilter: boolean;
+  matchedCount: number;
+  totalCount: number;
   liveModalSignal: number;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
@@ -49,8 +53,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenLocalFile,
   pickingLocalFile = false,
   onNotify,
-  filterExpr,
-  sessionFilter,
+  onExportPackets,
+  exporting = false,
+  hasActiveFilter,
+  matchedCount,
+  totalCount,
   liveModalSignal,
   theme,
   onToggleTheme,
@@ -167,67 +174,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     onRefresh();
   };
 
-  const handleSavePcap = async (format: 'pcapng' | 'pcap') => {
+  const handleExport = (filteredOnly: boolean, format: 'pcapng' | 'pcap') => {
     setOpenMenu(null);
-    const filename = defaultSaveFilename('wiremora', format);
-
-    const savePicker = (
-      window as Window & {
-        showSaveFilePicker?: (opts: {
-          suggestedName?: string;
-        }) => Promise<{
-          createWritable: () => Promise<
-            WritableStream<Uint8Array> & {
-              write: (data: Blob) => Promise<void>;
-              close: () => Promise<void>;
-            }
-          >;
-          name?: string;
-        }>;
-      }
-    ).showSaveFilePicker;
-
-    if (savePicker) {
-      try {
-        const handle = await savePicker({ suggestedName: filename });
-        const chosenName = handle.name || filename;
-        const lower = chosenName.toLowerCase();
-        const actualFmt: 'pcapng' | 'pcap' = lower.endsWith('.pcap')
-          ? 'pcap'
-          : lower.endsWith('.pcapng')
-            ? 'pcapng'
-            : format;
-        const url = api.exportUrl(filterExpr, sessionFilter, chosenName, actualFmt);
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const writable = await handle.createWritable();
-        if (res.body && typeof res.body.pipeTo === 'function') {
-          await res.body.pipeTo(writable);
-        } else {
-          const blob = await res.blob();
-          await writable.write(blob);
-          await writable.close();
-        }
-        onNotify(
-          t('toast.saved', {
-            name: chosenName,
-            format: actualFmt === 'pcapng' ? t('toast.savedPcapng') : t('toast.savedPcap'),
-          }),
-        );
-      } catch (e) {
-        if (e instanceof DOMException && e.name === 'AbortError') return;
-        onNotify(t('toast.saveFailed', { err: e instanceof Error ? e.message : t('toast.unknownError') }));
-      }
-      return;
-    }
-
-    const url = api.exportUrl(filterExpr, sessionFilter, filename, format);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    onExportPackets({ filteredOnly, format });
   };
 
   const resetLabel = isLive
@@ -303,8 +252,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                     type="button"
                     role="menuitem"
                     className="menubar-item"
-                    disabled={!hasPackets}
-                    onClick={() => handleSavePcap('pcapng')}
+                    disabled={matchedCount <= 0 || exporting}
+                    onClick={() => handleExport(true, 'pcapng')}
+                  >
+                    <Download size={14} className="menubar-item-icon" />
+                    <span className="menubar-item-main">
+                      <span className="menubar-item-label">{t('menu.exportFilteredPcapng')}</span>
+                      <span className="menubar-item-sub">{t('menu.exportFilteredPcapngSub')}</span>
+                    </span>
+                    {hasPackets && (
+                      <span className={`menubar-item-meta mono ${hasActiveFilter ? 'menubar-item-accent' : ''}`}>
+                        {matchedCount.toLocaleString()} / {totalCount.toLocaleString()}
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="menubar-sep" role="separator" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menubar-item"
+                    disabled={!hasPackets || exporting}
+                    onClick={() => handleExport(false, 'pcapng')}
                   >
                     <Save size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">
@@ -317,8 +287,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                     type="button"
                     role="menuitem"
                     className="menubar-item"
-                    disabled={!hasPackets}
-                    onClick={() => handleSavePcap('pcap')}
+                    disabled={!hasPackets || exporting}
+                    onClick={() => handleExport(false, 'pcap')}
                   >
                     <Save size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">

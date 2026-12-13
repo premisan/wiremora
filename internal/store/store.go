@@ -712,51 +712,82 @@ func encodePacketComment(p *dissect.Packet) string {
 	return markCommentPrefix
 }
 
-// WriteExport streams matching packets directly into w in PCAPNG or classic PCAP format without buffering the full file in RAM.
-func (s *Store) WriteExport(w io.Writer, filterExpr string, sessionID int, format string) error {
-	expr, err := filter.Compile(filterExpr)
-	if err != nil {
-		return err
+type exportItem struct {
+	id      int
+	comment string
+}
+
+// ExportPlan holds a snapshot of matched packet IDs and comments ready to stream to disk/HTTP.
+type ExportPlan struct {
+	linkType uint32
+	items    []exportItem
+}
+
+// Count returns the number of packets that will be written by this export plan.
+func (ep *ExportPlan) Count() int {
+	if ep == nil {
+		return 0
 	}
-	type exportItem struct {
-		id      int
-		comment string
+	return len(ep.items)
+}
+
+// PrepareExport compiles the PacketQuery filter and snapshots matching packet IDs using the
+// exact same matching logic as QueryPackets (display filter, session, protocol, anomaly, marked).
+func (s *Store) PrepareExport(q PacketQuery) (*ExportPlan, error) {
+	expr, err := filter.Compile(q.FilterExpr)
+	if err != nil {
+		return nil, err
 	}
 
 	s.mu.RLock()
-	lt := s.linkType
-	var items []exportItem
-	for _, p := range s.packets {
-		if sessionID > 0 && p.SessionID != sessionID {
-			continue
-		}
-		var ctx filter.Context
-		if sess := s.tracker.GetSessionByID(p.SessionID); sess != nil {
-			ctx.SessionState = sess.State
-			ctx.SessionHost = sess.HostName
-		}
-		pid := p.ID
-		ctx.ReadRaw = func() []byte { return s.backing.ReadBytes(pid) }
-		if !expr.Match(p, ctx) {
-			continue
-		}
-		items = append(items, exportItem{id: p.ID, comment: encodePacketComment(p)})
-	}
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
+	plan := &ExportPlan{
+		linkType: s.linkType,
+	}
+	for _, p := range s.packets {
+		if !s.matchPacketQuery(p, q, expr) {
+			continue
+		}
+		plan.items = append(plan.items, exportItem{id: p.ID, comment: encodePacketComment(p)})
+	}
+	return plan, nil
+}
+
+// WriteExportPlan streams packets selected by plan directly into w in PCAPNG or classic PCAP format.
+func (s *Store) WriteExportPlan(w io.Writer, plan *ExportPlan, format string) error {
+	if plan == nil {
+		plan = &ExportPlan{linkType: pcapio.LinkTypeEthernet}
+	}
 	if strings.EqualFold(format, "pcap") {
-		return pcapio.WritePCAPStream(w, lt, len(items), func(idx int) *pcapio.RawPacket {
-			raw := s.backing.ReadRaw(items[idx].id)
-			return raw
+		return pcapio.WritePCAPStream(w, plan.linkType, len(plan.items), func(idx int) *pcapio.RawPacket {
+			return s.backing.ReadRaw(plan.items[idx].id)
 		})
 	}
-	return pcapio.WritePCAPNGStream(w, lt, len(items), func(idx int) *pcapio.RawPacket {
-		raw := s.backing.ReadRaw(items[idx].id)
+	return pcapio.WritePCAPNGStream(w, plan.linkType, len(plan.items), func(idx int) *pcapio.RawPacket {
+		raw := s.backing.ReadRaw(plan.items[idx].id)
 		if raw != nil {
-			raw.Comment = items[idx].comment
+			raw.Comment = plan.items[idx].comment
 		}
 		return raw
 	})
+}
+
+// WriteExportQuery streams packets matching the full PacketQuery directly into w in PCAPNG or classic PCAP format.
+func (s *Store) WriteExportQuery(w io.Writer, q PacketQuery, format string) error {
+	plan, err := s.PrepareExport(q)
+	if err != nil {
+		return err
+	}
+	return s.WriteExportPlan(w, plan, format)
+}
+
+// WriteExport streams matching packets directly into w in PCAPNG or classic PCAP format without buffering the full file in RAM.
+func (s *Store) WriteExport(w io.Writer, filterExpr string, sessionID int, format string) error {
+	return s.WriteExportQuery(w, PacketQuery{
+		FilterExpr: filterExpr,
+		SessionID:  sessionID,
+	}, format)
 }
 
 // ExportCapture serializes matching packets into an in-memory byte slice (for small exports/tests).

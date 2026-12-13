@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronUp, Layers, Loader2 } from 'lucide-react';
-import { api, protocolColor } from './api';
+import { api, buildExportPrefix, defaultSaveFilename, protocolColor } from './api';
 import { useI18n } from './i18n';
 import { AnalyticsView } from './components/AnalyticsView';
 import { FilterBar, type FilterDynamicHints } from './components/FilterBar';
@@ -154,6 +154,7 @@ export const App: React.FC = () => {
   // Native OS local file picker & direct-from-disk loading state
   const [pickingLocalFile, setPickingLocalFile] = useState(false);
   const [openingFile, setOpeningFile] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   // Signal to trigger TopBar live modal from empty state
   const [liveModalSignal, setLiveModalSignal] = useState(0);
@@ -866,6 +867,129 @@ export const App: React.FC = () => {
     setPendingScrollIndex(null);
   }, []);
 
+  const hasActiveFilter = Boolean(
+    filterExpr.trim() || protocolFilter || anomalyOnly || markedOnly || sessionFilter !== null,
+  );
+
+  const handleExportPackets = useCallback(
+    async ({ filteredOnly, format }: { filteredOnly: boolean; format: 'pcapng' | 'pcap' }) => {
+      if (exporting) return;
+      const expectedCount = filteredOnly ? matchedCount : totalCount;
+      if (expectedCount <= 0) {
+        showToast(t('toast.exportEmpty'));
+        return;
+      }
+
+      const prefix = buildExportPrefix(status?.sourceName, filteredOnly && hasActiveFilter);
+      const filename = defaultSaveFilename(prefix, format);
+      const baseQuery = filteredOnly
+        ? {
+            filter: filterExpr,
+            session: sessionFilter,
+            protocol: protocolFilter,
+            anomaly: anomalyOnly,
+            marked: markedOnly,
+          }
+        : {};
+
+      const savePicker = (
+        window as Window & {
+          showSaveFilePicker?: (opts: {
+            suggestedName?: string;
+            types?: { description?: string; accept: Record<string, string[]> }[];
+          }) => Promise<{
+            createWritable: () => Promise<
+              WritableStream<Uint8Array> & {
+                write: (data: Blob) => Promise<void>;
+                close: () => Promise<void>;
+              }
+            >;
+            name?: string;
+          }>;
+        }
+      ).showSaveFilePicker;
+
+      setExporting(true);
+      try {
+        if (savePicker) {
+          const handle = await savePicker({
+            suggestedName: filename,
+            types: [
+              format === 'pcapng'
+                ? { description: 'PCAPNG Capture', accept: { 'application/x-pcapng': ['.pcapng'] } }
+                : { description: 'PCAP Capture', accept: { 'application/vnd.tcpdump.pcap': ['.pcap'] } },
+            ],
+          });
+          const chosenName = handle.name || filename;
+          const lower = chosenName.toLowerCase();
+          const actualFmt: 'pcapng' | 'pcap' = lower.endsWith('.pcap')
+            ? 'pcap'
+            : lower.endsWith('.pcapng')
+              ? 'pcapng'
+              : format;
+          const url = api.exportUrl({ ...baseQuery, filename: chosenName, format: actualFmt });
+          const res = await fetch(url);
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || `HTTP ${res.status}`);
+          }
+          const exportedHeader = Number(res.headers.get('X-Exported-Packets'));
+          const exportedCount = Number.isFinite(exportedHeader) && exportedHeader >= 0 ? exportedHeader : expectedCount;
+          const writable = await handle.createWritable();
+          if (res.body && typeof res.body.pipeTo === 'function') {
+            await res.body.pipeTo(writable);
+          } else {
+            const blob = await res.blob();
+            await writable.write(blob);
+            await writable.close();
+          }
+          showToast(
+            t('toast.saved', {
+              name: chosenName,
+              count: exportedCount.toLocaleString(),
+              format: actualFmt === 'pcapng' ? t('toast.savedPcapng') : t('toast.savedPcap'),
+            }),
+          );
+          return;
+        }
+
+        const url = api.exportUrl({ ...baseQuery, filename, format });
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast(
+          t('toast.saved', {
+            name: filename,
+            count: expectedCount.toLocaleString(),
+            format: format === 'pcapng' ? t('toast.savedPcapng') : t('toast.savedPcap'),
+          }),
+        );
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return;
+        showToast(t('toast.saveFailed', { err: e instanceof Error ? e.message : t('toast.unknownError') }));
+      } finally {
+        setExporting(false);
+      }
+    },
+    [
+      exporting,
+      matchedCount,
+      totalCount,
+      status?.sourceName,
+      hasActiveFilter,
+      filterExpr,
+      sessionFilter,
+      protocolFilter,
+      anomalyOnly,
+      markedOnly,
+      showToast,
+      t,
+    ],
+  );
+
   return (
     <div className="app-shell">
       <TopBar
@@ -876,8 +1000,11 @@ export const App: React.FC = () => {
         onOpenLocalFile={handlePickAndOpenLocalFile}
         pickingLocalFile={pickingLocalFile}
         onNotify={showToast}
-        filterExpr={filterExpr}
-        sessionFilter={sessionFilter}
+        onExportPackets={handleExportPackets}
+        exporting={exporting}
+        hasActiveFilter={hasActiveFilter}
+        matchedCount={matchedCount}
+        totalCount={totalCount}
         liveModalSignal={liveModalSignal}
         theme={theme}
         onToggleTheme={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
@@ -920,6 +1047,9 @@ export const App: React.FC = () => {
           onClearSessionFilter={() => updateSessionFilter(null)}
           matchedCount={matchedCount}
           totalCount={totalCount}
+          hasActiveFilter={hasActiveFilter}
+          exporting={exporting}
+          onExportFiltered={() => handleExportPackets({ filteredOnly: true, format: 'pcapng' })}
           filterError={filterError}
           dynamicHints={dynamicHints}
         />

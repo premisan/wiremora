@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Filter,
   Trash2,
   X,
@@ -35,6 +36,9 @@ interface FilterBarProps {
   onClearSessionFilter: () => void;
   matchedCount: number;
   totalCount: number;
+  hasActiveFilter: boolean;
+  exporting?: boolean;
+  onExportFiltered: () => void;
   filterError: string;
   dynamicHints: FilterDynamicHints;
 }
@@ -209,6 +213,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onClearSessionFilter,
   matchedCount,
   totalCount,
+  hasActiveFilter,
+  exporting = false,
+  onExportFiltered,
   filterError,
   dynamicHints,
 }) => {
@@ -503,6 +510,22 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)', minWidth: 110, textAlign: 'right' }}>
           {matchedCount.toLocaleString()} / {totalCount.toLocaleString()} pkts
         </div>
+        <button
+          type="button"
+          className={`btn btn-export-filtered ${hasActiveFilter && matchedCount > 0 ? 'active' : ''}`}
+          disabled={matchedCount <= 0 || exporting}
+          onClick={onExportFiltered}
+          title={
+            matchedCount <= 0
+              ? t('filter.exportEmptyTitle')
+              : hasActiveFilter
+                ? t('filter.exportFilteredTitle', { count: matchedCount.toLocaleString() })
+                : t('filter.exportAllTitle', { count: matchedCount.toLocaleString() })
+          }
+        >
+          <Download size={13} />
+          {hasActiveFilter ? t('filter.exportFilteredBtn') : t('filter.exportAllBtn')}
+        </button>
       </form>
 
       {filterError && (

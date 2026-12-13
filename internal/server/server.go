@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Exported-Packets, Content-Disposition")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -183,6 +184,20 @@ func (s *Server) handleFSPick(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	sessionID, _ := strconv.Atoi(q.Get("session"))
+	anomaly := q.Get("anomaly") == "1" || q.Get("anomaly") == "true"
+	marked := q.Get("marked") == "1" || q.Get("marked") == "true"
+
+	plan, err := s.store.PrepareExport(store.PacketQuery{
+		FilterExpr: q.Get("filter"),
+		SessionID:  sessionID,
+		Protocol:   q.Get("protocol"),
+		Anomaly:    anomaly,
+		Marked:     marked,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
 	rawName := strings.TrimSpace(q.Get("filename"))
@@ -197,8 +212,9 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	filename := sanitizeExportFilename(rawName, format)
 	w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("X-Exported-Packets", strconv.Itoa(plan.Count()))
 	w.WriteHeader(http.StatusOK)
-	_ = s.store.WriteExport(w, q.Get("filter"), sessionID, format)
+	_ = s.store.WriteExportPlan(w, plan, format)
 }
 
 func sanitizeExportFilename(name, format string) string {
