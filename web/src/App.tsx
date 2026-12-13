@@ -913,6 +913,7 @@ export const App: React.FC = () => {
         status?.sourceName,
         status?.sourceKind,
         filteredOnly && hasActiveFilter,
+        status?.live.k8s,
       );
       const filename = inPlaceSave
         ? status?.sourceName || defaultSaveFilename(prefix, effectiveFormat)

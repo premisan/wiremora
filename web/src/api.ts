@@ -6,6 +6,7 @@ import type {
   K8sContextsResult,
   K8sNamespacesResult,
   K8sPodInfo,
+  K8sTargetStatus,
   Layer,
   PacketDetail,
   PacketSummary,
@@ -235,16 +236,27 @@ export function buildExportPrefix(
   sourceName?: string,
   sourceKind?: string,
   filteredOnly = false,
+  k8sTarget?: K8sTargetStatus,
 ): string {
   const raw = (sourceName || '').trim();
+  const sanitizeSeg = (v?: string) =>
+    (v || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
   let base = 'wiremora';
 
   if (sourceKind === 'k8s' || /^k8s:\s*/i.test(raw)) {
-    const target = raw
-      .replace(/^k8s:\s*/i, '')
-      .replace(/[^a-zA-Z0-9._-]+/g, '_')
-      .replace(/^_+|_+$/g, '');
-    base = target ? `wiremora-k8s-${target}` : 'wiremora-k8s';
+    let pod = sanitizeSeg(k8sTarget?.pod);
+    if (!pod) {
+      const stripped = raw
+        .replace(/^k8s:\s*/i, '')
+        .replace(/\s*\([^)]*\)\s*$/, '')
+        .trim();
+      const parts = stripped.split('/');
+      pod = sanitizeSeg(parts[parts.length - 1]);
+    }
+    base = pod ? `wiremora-k8s-${pod}` : 'wiremora-k8s';
   } else if (sourceKind === 'live' || /^live:\s*/i.test(raw)) {
     const iface = raw
       .replace(/^live:\s*/i, '')
