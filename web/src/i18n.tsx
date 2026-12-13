@@ -50,6 +50,25 @@ const en = {
   'topbar.truncatedBadge': 'LIMIT',
   'topbar.truncatedTitle': 'Reached packet limit ({max}). Restart with --max-packets 0 for unlimited.',
 
+  // Menu Bar
+  'menu.file': 'File',
+  'menu.capture': 'Capture',
+  'menu.view': 'View',
+  'menu.openFile': 'Open PCAP / PCAPNG...',
+  'menu.savePcapng': 'Save as .pcapng (Recommended)',
+  'menu.savePcapngSub': 'Preserves markers & notes (Wireshark compatible)',
+  'menu.savePcap': 'Save as .pcap (Classic)',
+  'menu.savePcapSub': 'Raw packets only (universal compatibility)',
+  'menu.closeFile': 'Close File',
+  'menu.clearCapture': 'Clear Capture',
+  'menu.clearBuffer': 'Clear Buffer (Keep Live)',
+  'menu.startCapture': 'Start Live Capture...',
+  'menu.stopCapture': 'Stop Live Capture',
+  'menu.themeLight': 'Switch to Light Mode',
+  'menu.themeDark': 'Switch to Dark Mode',
+  'menu.language': 'Language',
+  'menu.languageNext': '한국어',
+
   // Local File Open
   'localFile.nativeUnsupported': 'OS native file picker is unavailable in this environment. Open via CLI: `wiremora <file.pcapng>`.',
   'localFile.indexingBanner': 'Reading & indexing local file directly from disk:',
@@ -394,6 +413,25 @@ const ko: Record<I18nKey, string> = {
   'topbar.switchLang': 'Switch language to English',
   'topbar.truncatedBadge': '상한 도달',
   'topbar.truncatedTitle': '최대 패킷 수({max}개) 상한에 도달했습니다. 무제한으로 열려면 --max-packets 0 옵션으로 실행하세요.',
+
+  // Menu Bar
+  'menu.file': '파일',
+  'menu.capture': '캡처',
+  'menu.view': '보기',
+  'menu.openFile': 'PCAP / PCAPNG 파일 열기...',
+  'menu.savePcapng': 'PCAPNG로 저장 (.pcapng · 권장)',
+  'menu.savePcapngSub': '마커 · 메모 보존 (Wireshark 호환)',
+  'menu.savePcap': 'PCAP로 저장 (.pcap · 클래식)',
+  'menu.savePcapSub': '원본 패킷만 저장 (범용 호환)',
+  'menu.closeFile': '파일 닫기',
+  'menu.clearCapture': '캡처 비우기',
+  'menu.clearBuffer': '버퍼 비우기 (실시간 유지)',
+  'menu.startCapture': '실시간 캡처 시작...',
+  'menu.stopCapture': '실시간 캡처 중지',
+  'menu.themeLight': '라이트 모드로 전환',
+  'menu.themeDark': '다크 모드로 전환',
+  'menu.language': '언어 전환',
+  'menu.languageNext': 'English',
 
   // Local File Open
   'localFile.nativeUnsupported': '현재 환경에서는 OS 파일 선택 창을 사용할 수 없습니다. CLI에서 `wiremora <파일경로>`로 열어주세요.',
