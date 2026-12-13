@@ -11,11 +11,14 @@ import {
   Maximize2,
   MessageSquareText,
   Network,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Router,
   Search,
   Server,
+  Sparkles,
   Tag,
   X,
   ZoomIn,
@@ -25,17 +28,28 @@ import { PROTOCOL_FILTER_PRESETS, api, formatBytes, protocolColor, stateBadgeCla
 import { useI18n, type I18nKey } from '../i18n';
 import type { SessionInfo, TopologyData, TopologyEdge, TopologyNode } from '../types';
 
-type LayoutMode = 'force' | 'radial' | 'circle';
+type LayoutMode = 'radial' | 'force' | 'circle';
 type MetricMode = 'bytes' | 'packets';
+
+const LIVE_THROTTLE_MS = 1600;
+const MAX_ANIMATED_EDGES = 75;
 
 interface Point {
   x: number;
   y: number;
 }
 
+interface EdgeActivity {
+  deltaS2T: number;
+  deltaT2S: number;
+  deltaTotal: number;
+}
+
 interface TopologyViewProps {
   sessions: SessionInfo[];
   refreshToken: number;
+  resetToken: number;
+  isLive: boolean;
   initialFocusIp?: string | null;
   onApplyFilter: (expr: string) => void;
   onOpenSessionFlow: (sessionId: number) => void;
@@ -53,13 +67,13 @@ function edgeTraffic(edge: TopologyEdge, metric: MetricMode): number {
 function nodeRadius(node: TopologyNode, maxTraffic: number, metric: MetricMode): number {
   const v = nodeTotalTraffic(node, metric);
   const ratio = maxTraffic > 0 ? Math.log1p(v) / Math.log1p(maxTraffic) : 0;
-  return 17 + ratio * 13;
+  return 18 + ratio * 12;
 }
 
 function edgeStrokeWidth(edge: TopologyEdge, maxTraffic: number, metric: MetricMode): number {
   const v = edgeTraffic(edge, metric);
   const ratio = maxTraffic > 0 ? Math.log1p(v) / Math.log1p(maxTraffic) : 0;
-  return 1.5 + ratio * 4.2;
+  return 1.5 + ratio * 3.8;
 }
 
 function scopeStrokeColor(scope: string): string {
@@ -78,179 +92,432 @@ function scopeStrokeColor(scope: string): string {
   }
 }
 
+function isInnerScope(scope: string): boolean {
+  return scope === 'private' || scope === 'loopback' || scope === 'linklocal';
+}
+
+function hashString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function normalizeAngle(a: number): number {
+  let res = a % (2 * Math.PI);
+  if (res < 0) res += 2 * Math.PI;
+  return res;
+}
+
+function angularDistance(a: number, b: number): number {
+  const diff = Math.abs(normalizeAngle(a) - normalizeAngle(b));
+  return Math.min(diff, 2 * Math.PI - diff);
+}
+
+/**
+ * Finds the open angular slot on a ring closest to preferredAngle while maintaining
+ * minimum angular separation from occupiedAngles. Returns null if the ring is full.
+ */
+function findOpenRingAngle(
+  occupiedAngles: number[],
+  preferredAngle: number,
+  minSep: number,
+): number | null {
+  if (occupiedAngles.length === 0) return preferredAngle;
+  const candidates = 48;
+  let bestAngle: number | null = null;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < candidates; i++) {
+    const ang = normalizeAngle(preferredAngle + (i * 2 * Math.PI) / candidates);
+    let nearest = Math.PI;
+    for (const occ of occupiedAngles) {
+      const d = angularDistance(ang, occ);
+      if (d < nearest) nearest = d;
+    }
+    if (nearest < minSep) continue;
+    const prefDist = angularDistance(ang, preferredAngle);
+    // Prefer slots close to connected peer while still well separated
+    const score = nearest * 0.55 - prefDist * 0.85;
+    if (score > bestScore) {
+      bestScore = score;
+      bestAngle = ang;
+    }
+  }
+  return bestAngle;
+}
+
+interface LayoutResult {
+  positions: Record<string, Point>;
+  radialZones: { innerR: number; outerR: number; showRings: boolean };
+}
+
+/**
+ * Computes deterministic, visually structured layouts that preserve existing node positions
+ * during incremental live updates so nodes never jump erratically as packets arrive.
+ */
 function computeLayout(
   nodes: TopologyNode[],
   edges: TopologyEdge[],
   mode: LayoutMode,
-  metric: MetricMode,
-): Record<string, Point> {
+  existingPositions: Record<string, Point>,
+  pinnedIds: Set<string>,
+  seenOrder: Map<string, number>,
+  forceFullReset: boolean,
+): LayoutResult {
   const positions: Record<string, Point> = {};
   const n = nodes.length;
-  if (n === 0) return positions;
-  if (n === 1) {
-    positions[nodes[0].id] = { x: 0, y: 0 };
-    return positions;
+  if (n === 0) {
+    return { positions, radialZones: { innerR: 120, outerR: 280, showRings: false } };
   }
 
-  if (mode === 'circle') {
-    const scopeOrder: Record<string, number> = {
-      gateway: 0,
-      private: 1,
-      loopback: 2,
-      linklocal: 3,
-      multicast: 4,
-      public: 5,
-      other: 6,
-    };
-    const sorted = [...nodes].sort((a, b) => {
-      const sa = scopeOrder[a.role === 'gateway' ? 'gateway' : a.scope] ?? 6;
-      const sb = scopeOrder[b.role === 'gateway' ? 'gateway' : b.scope] ?? 6;
-      if (sa !== sb) return sa - sb;
-      return nodeTotalTraffic(b, metric) - nodeTotalTraffic(a, metric);
+  const orderOf = (id: string) => seenOrder.get(id) ?? Number.MAX_SAFE_INTEGER;
+  const stableSort = (list: TopologyNode[]) =>
+    [...list].sort((a, b) => {
+      const oa = orderOf(a.id);
+      const ob = orderOf(b.id);
+      if (oa !== ob) return oa - ob;
+      return a.id.localeCompare(b.id);
     });
-    const radius = Math.max(150, n * 24);
-    sorted.forEach((node, idx) => {
-      const angle = (2 * Math.PI * idx) / n - Math.PI / 2;
-      positions[node.id] = {
-        x: Math.cos(angle) * radius,
-        y: Math.sin(angle) * radius,
-      };
-    });
-    return positions;
+
+  // Build adjacency map for peer-aware placement
+  const peerMap = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!peerMap.has(e.source)) peerMap.set(e.source, []);
+    if (!peerMap.has(e.target)) peerMap.set(e.target, []);
+    peerMap.get(e.source)!.push(e.target);
+    peerMap.get(e.target)!.push(e.source);
   }
 
+  const hasExisting =
+    !forceFullReset && nodes.some((node) => existingPositions[node.id] !== undefined);
+
+  // ------------------------------------------------------------------
+  // 1. RADIAL (Structured Concentric Zones: Inner LAN / Outer External)
+  // ------------------------------------------------------------------
   if (mode === 'radial') {
-    // Place internal/private/loopback/local hosts on inner hub/ring, external/public on outer ring
-    const inner: TopologyNode[] = [];
-    const outer: TopologyNode[] = [];
+    const innerNodes: TopologyNode[] = [];
+    const outerNodes: TopologyNode[] = [];
     for (const node of nodes) {
-      if (node.scope === 'private' || node.scope === 'loopback' || node.scope === 'linklocal') {
-        inner.push(node);
+      if (isInnerScope(node.scope)) {
+        innerNodes.push(node);
       } else {
-        outer.push(node);
+        outerNodes.push(node);
       }
     }
-    // If all nodes fall into one bucket, put highest-degree hub in center and rest in outer ring
-    if (inner.length === 0 || outer.length === 0) {
-      const byDegree = [...nodes].sort((a, b) => {
+
+    const mixedZones = innerNodes.length > 0 && outerNodes.length > 0;
+    let ringInnerNodes = innerNodes;
+    let ringOuterNodes = outerNodes;
+
+    if (!mixedZones) {
+      // Single-scope capture: keep highest-degree hub at center and peers on outer ring
+      const byHub = [...nodes].sort((a, b) => {
         if (b.degree !== a.degree) return b.degree - a.degree;
-        return nodeTotalTraffic(b, metric) - nodeTotalTraffic(a, metric);
+        return a.id.localeCompare(b.id);
       });
-      inner.length = 0;
-      outer.length = 0;
-      inner.push(byDegree[0]);
-      outer.push(...byDegree.slice(1));
+      ringInnerNodes = byHub.slice(0, 1);
+      ringOuterNodes = stableSort(byHub.slice(1));
     } else {
-      inner.sort((a, b) => {
-        if (b.degree !== a.degree) return b.degree - a.degree;
-        return nodeTotalTraffic(b, metric) - nodeTotalTraffic(a, metric);
-      });
+      ringInnerNodes = stableSort(innerNodes);
+      ringOuterNodes = stableSort(outerNodes);
     }
 
-    const innerAngles = new Map<string, number>();
-    if (inner.length === 1) {
-      positions[inner[0].id] = { x: 0, y: 0 };
-      innerAngles.set(inner[0].id, 0);
-    } else {
-      const rInner = Math.max(105, inner.length * 26);
-      inner.forEach((node, idx) => {
-        const angle = (2 * Math.PI * idx) / inner.length - Math.PI / 2;
+    const innerR = ringInnerNodes.length <= 1 ? 105 : Math.max(115, Math.min(190, ringInnerNodes.length * 24));
+    const outerR = Math.max(innerR + 155, Math.min(400, ringOuterNodes.length * 20 + 130));
+    const outerR2 = outerR + 105;
+
+    if (!hasExisting) {
+      // Fresh structured radial placement
+      const innerAngles = new Map<string, number>();
+      if (ringInnerNodes.length === 1) {
+        positions[ringInnerNodes[0].id] = { x: 0, y: 0 };
+        innerAngles.set(ringInnerNodes[0].id, -Math.PI / 2);
+      } else {
+        ringInnerNodes.forEach((node, idx) => {
+          const angle = (2 * Math.PI * idx) / ringInnerNodes.length - Math.PI / 2;
+          positions[node.id] = {
+            x: Math.cos(angle) * innerR,
+            y: Math.sin(angle) * innerR,
+          };
+          innerAngles.set(node.id, angle);
+        });
+      }
+
+      // Order outer nodes by average angle of connected inner peers to minimize crossings
+      const outerWithPref = ringOuterNodes.map((node, idx) => {
+        const peers = peerMap.get(node.id) || [];
+        let sinSum = 0;
+        let cosSum = 0;
+        let cnt = 0;
+        for (const pid of peers) {
+          const ang = innerAngles.get(pid);
+          if (ang !== undefined) {
+            sinSum += Math.sin(ang);
+            cosSum += Math.cos(ang);
+            cnt++;
+          }
+        }
+        const pref =
+          cnt > 0
+            ? Math.atan2(sinSum / cnt, cosSum / cnt)
+            : (idx / Math.max(1, ringOuterNodes.length)) * 2 * Math.PI - Math.PI / 2;
+        return { node, pref };
+      });
+      outerWithPref.sort((a, b) => a.pref - b.pref);
+
+      const maxPerRing = 22;
+      outerWithPref.forEach(({ node }, idx) => {
+        const tier = Math.floor(idx / maxPerRing);
+        const countInTier = Math.min(maxPerRing, outerWithPref.length - tier * maxPerRing);
+        const posInTier = idx % maxPerRing;
+        const r = tier === 0 ? outerR : outerR2 + (tier - 1) * 95;
+        const angle = (2 * Math.PI * posInTier) / Math.max(1, countInTier) - Math.PI / 2 + tier * 0.14;
         positions[node.id] = {
-          x: Math.cos(angle) * rInner,
-          y: Math.sin(angle) * rInner,
+          x: Math.cos(angle) * r,
+          y: Math.sin(angle) * r,
         };
-        innerAngles.set(node.id, angle);
       });
+
+      return {
+        positions,
+        radialZones: { innerR, outerR, showRings: true },
+      };
     }
 
-    // Order outer nodes by average angle of their connected inner peers to minimize crossings
-    const peerMap = new Map<string, string[]>();
-    for (const e of edges) {
-      if (!peerMap.has(e.source)) peerMap.set(e.source, []);
-      if (!peerMap.has(e.target)) peerMap.set(e.target, []);
-      peerMap.get(e.source)!.push(e.target);
-      peerMap.get(e.target)!.push(e.source);
-    }
+    // Incremental radial update: keep ALL existing nodes anchored at their exact current spots!
+    const occupiedInnerAngles: number[] = [];
+    const occupiedOuterAngles: number[] = [];
+    const occupiedOuter2Angles: number[] = [];
+    let maxExistingInnerR = innerR;
+    let maxExistingOuterR = outerR;
 
-    const outerWithAngle = outer.map((node, i) => {
-      const peers = peerMap.get(node.id) || [];
-      let sumSin = 0;
-      let sumCos = 0;
-      let count = 0;
-      for (const pid of peers) {
-        const ang = innerAngles.get(pid);
-        if (ang !== undefined) {
-          sumSin += Math.sin(ang);
-          sumCos += Math.cos(ang);
-          count++;
+    for (const node of nodes) {
+      const prev = existingPositions[node.id];
+      if (!prev) continue;
+      positions[node.id] = { x: prev.x, y: prev.y };
+      const dist = Math.hypot(prev.x, prev.y);
+      if (dist > 15) {
+        const ang = normalizeAngle(Math.atan2(prev.y, prev.x));
+        if (isInnerScope(node.scope) && mixedZones) {
+          occupiedInnerAngles.push(ang);
+          if (dist > maxExistingInnerR && dist < outerR - 40) maxExistingInnerR = dist;
+        } else if (dist > outerR + 50) {
+          occupiedOuter2Angles.push(ang);
+        } else {
+          occupiedOuterAngles.push(ang);
+          if (dist > maxExistingOuterR && dist < outerR + 50) maxExistingOuterR = dist;
         }
       }
-      const pref = count > 0 ? Math.atan2(sumSin / count, sumCos / count) : (i / Math.max(1, outer.length)) * 2 * Math.PI;
-      return { node, pref };
-    });
-    outerWithAngle.sort((a, b) => a.pref - b.pref);
+    }
 
-    const rOuter = Math.max(
-      inner.length > 1 ? Math.max(105, inner.length * 26) + 175 : 210,
-      outerWithAngle.length * 24,
-    );
-    outerWithAngle.forEach(({ node }, idx) => {
-      const angle = (2 * Math.PI * idx) / Math.max(1, outerWithAngle.length) - Math.PI / 2;
-      positions[node.id] = {
-        x: Math.cos(angle) * rOuter,
-        y: Math.sin(angle) * rOuter,
-      };
-    });
-    return positions;
+    const effectiveInnerR = Math.max(innerR, maxExistingInnerR);
+    const effectiveOuterR = Math.max(outerR, maxExistingOuterR, effectiveInnerR + 150);
+
+    // Place ONLY newly discovered nodes smoothly into open slots near their peers
+    const newNodes = stableSort(nodes.filter((node) => !positions[node.id]));
+    for (const node of newNodes) {
+      const peers = peerMap.get(node.id) || [];
+      let sx = 0;
+      let sy = 0;
+      let cnt = 0;
+      for (const pid of peers) {
+        const p = positions[pid];
+        if (p) {
+          sx += p.x;
+          sy += p.y;
+          cnt++;
+        }
+      }
+      const fallbackAngle = normalizeAngle((hashString(node.id) % 360) * (Math.PI / 180));
+      const prefAngle = cnt > 0 && Math.hypot(sx, sy) > 8 ? normalizeAngle(Math.atan2(sy, sx)) : fallbackAngle;
+
+      if (isInnerScope(node.scope) && mixedZones) {
+        const slot = findOpenRingAngle(occupiedInnerAngles, prefAngle, 0.36);
+        const ang = slot ?? normalizeAngle(prefAngle + occupiedInnerAngles.length * 0.45);
+        const r = slot !== null ? effectiveInnerR : effectiveInnerR * 0.62;
+        positions[node.id] = { x: Math.cos(ang) * r, y: Math.sin(ang) * r };
+        occupiedInnerAngles.push(ang);
+      } else {
+        const slot1 = findOpenRingAngle(occupiedOuterAngles, prefAngle, 0.27);
+        if (slot1 !== null) {
+          positions[node.id] = { x: Math.cos(slot1) * effectiveOuterR, y: Math.sin(slot1) * effectiveOuterR };
+          occupiedOuterAngles.push(slot1);
+        } else {
+          const slot2 =
+            findOpenRingAngle(occupiedOuter2Angles, prefAngle, 0.22) ??
+            normalizeAngle(prefAngle + occupiedOuter2Angles.length * 0.28);
+          positions[node.id] = { x: Math.cos(slot2) * outerR2, y: Math.sin(slot2) * outerR2 };
+          occupiedOuter2Angles.push(slot2);
+        }
+      }
+    }
+
+    return {
+      positions,
+      radialZones: { innerR: effectiveInnerR, outerR: effectiveOuterR, showRings: true },
+    };
   }
 
-  // Force-directed layout (deterministic Fruchterman-Reingold variant with collision avoidance)
+  // ------------------------------------------------------------------
+  // 2. CIRCLE (Clean stable ring, preserves existing positions on live ticks)
+  // ------------------------------------------------------------------
+  if (mode === 'circle') {
+    const radius = Math.max(165, Math.min(440, n * 22));
+    if (!hasExisting) {
+      const scopeOrder: Record<string, number> = {
+        gateway: 0,
+        private: 1,
+        loopback: 2,
+        linklocal: 3,
+        multicast: 4,
+        public: 5,
+        other: 6,
+      };
+      const sorted = [...nodes].sort((a, b) => {
+        const sa = scopeOrder[a.role === 'gateway' ? 'gateway' : a.scope] ?? 6;
+        const sb = scopeOrder[b.role === 'gateway' ? 'gateway' : b.scope] ?? 6;
+        if (sa !== sb) return sa - sb;
+        return a.id.localeCompare(b.id);
+      });
+      sorted.forEach((node, idx) => {
+        const angle = (2 * Math.PI * idx) / n - Math.PI / 2;
+        positions[node.id] = {
+          x: Math.cos(angle) * radius,
+          y: Math.sin(angle) * radius,
+        };
+      });
+      return { positions, radialZones: { innerR: 120, outerR: radius, showRings: false } };
+    }
+
+    const occupied: number[] = [];
+    let currentR = radius;
+    for (const node of nodes) {
+      const prev = existingPositions[node.id];
+      if (!prev) continue;
+      positions[node.id] = { x: prev.x, y: prev.y };
+      const d = Math.hypot(prev.x, prev.y);
+      if (d > 20) {
+        occupied.push(normalizeAngle(Math.atan2(prev.y, prev.x)));
+        if (d > currentR) currentR = d;
+      }
+    }
+    const newNodes = stableSort(nodes.filter((node) => !positions[node.id]));
+    for (const node of newNodes) {
+      const pref = normalizeAngle((hashString(node.id) % 360) * (Math.PI / 180));
+      const slot = findOpenRingAngle(occupied, pref, 0.26);
+      const ang = slot ?? normalizeAngle(pref + occupied.length * 0.3);
+      const r = slot !== null ? currentR : currentR + 90;
+      positions[node.id] = { x: Math.cos(ang) * r, y: Math.sin(ang) * r };
+      occupied.push(ang);
+    }
+    return { positions, radialZones: { innerR: 120, outerR: currentR, showRings: false } };
+  }
+
+  // ------------------------------------------------------------------
+  // 3. FORCE (Stabilized warm-start force layout with high anchor inertia)
+  // ------------------------------------------------------------------
+  const ordered = stableSort(nodes);
   const idxById = new Map<string, number>();
   const xs = new Float64Array(n);
   const ys = new Float64Array(n);
+  const anchorX = new Float64Array(n);
+  const anchorY = new Float64Array(n);
+  const isAnchored = new Uint8Array(n);
+  const isLocked = new Uint8Array(n);
   const dxs = new Float64Array(n);
   const dys = new Float64Array(n);
 
-  const sorted = [...nodes].sort((a, b) => {
-    if (b.degree !== a.degree) return b.degree - a.degree;
-    return a.id.localeCompare(b.id);
-  });
+  const idealLen = Math.max(150, Math.min(235, 130 + Math.sqrt(n) * 16));
+  const initSpread = Math.max(130, Math.sqrt(n) * 92);
 
-  // Deterministic initial placement: highest-degree node near center, others on golden-angle spiral
-  const initSpread = Math.max(120, Math.sqrt(n) * 90);
-  sorted.forEach((node, i) => {
+  // First pass: place existing nodes at their current positions
+  let existingCount = 0;
+  ordered.forEach((node, i) => {
     idxById.set(node.id, i);
-    if (i === 0) {
-      xs[i] = 0;
-      ys[i] = 0;
-    } else {
-      const angle = i * 2.399963229728653; // golden angle
-      const r = (Math.sqrt(i) / Math.sqrt(n)) * initSpread;
-      xs[i] = Math.cos(angle) * r;
-      ys[i] = Math.sin(angle) * r;
+    const prev = !forceFullReset ? existingPositions[node.id] : undefined;
+    if (prev) {
+      xs[i] = prev.x;
+      ys[i] = prev.y;
+      anchorX[i] = prev.x;
+      anchorY[i] = prev.y;
+      isAnchored[i] = 1;
+      if (pinnedIds.has(node.id)) isLocked[i] = 1;
+      existingCount++;
     }
   });
 
-  const edgePairs: [number, number, number][] = [];
+  // Second pass: place brand new nodes gracefully near their connected existing peers (or spiral if fresh)
+  let newIdx = 0;
+  ordered.forEach((node, i) => {
+    if (isAnchored[i]) return;
+    if (existingCount > 0) {
+      const peers = peerMap.get(node.id) || [];
+      let sx = 0;
+      let sy = 0;
+      let cnt = 0;
+      for (const pid of peers) {
+        const pi = idxById.get(pid);
+        if (pi !== undefined && isAnchored[pi]) {
+          sx += xs[pi];
+          sy += ys[pi];
+          cnt++;
+        }
+      }
+      const angle = ((hashString(node.id) % 360) * Math.PI) / 180 + newIdx * 0.7;
+      if (cnt > 0) {
+        const px = sx / cnt;
+        const py = sy / cnt;
+        const outward = Math.hypot(px, py) > 15 ? Math.atan2(py, px) + ((newIdx % 2 === 0 ? 1 : -1) * 0.45) : angle;
+        xs[i] = px + Math.cos(outward) * idealLen * 0.95;
+        ys[i] = py + Math.sin(outward) * idealLen * 0.95;
+      } else {
+        xs[i] = Math.cos(angle) * (initSpread + 60);
+        ys[i] = Math.sin(angle) * (initSpread + 60);
+      }
+      newIdx++;
+    } else {
+      if (i === 0) {
+        xs[i] = 0;
+        ys[i] = 0;
+      } else {
+        const angle = i * 2.399963229728653;
+        const r = (Math.sqrt(i) / Math.sqrt(n)) * initSpread;
+        xs[i] = Math.cos(angle) * r;
+        ys[i] = Math.sin(angle) * r;
+      }
+    }
+  });
+
+  // If incremental and NO new nodes arrived, keep exact positions!
+  if (hasExisting && existingCount === n) {
+    ordered.forEach((node, i) => {
+      positions[node.id] = { x: xs[i], y: ys[i] };
+    });
+    return { positions, radialZones: { innerR: 120, outerR: 280, showRings: false } };
+  }
+
+  const edgePairs: [number, number][] = [];
   for (const e of edges) {
     const s = idxById.get(e.source);
     const t = idxById.get(e.target);
     if (s !== undefined && t !== undefined && s !== t) {
-      edgePairs.push([s, t, 1 + Math.log1p(edgeTraffic(e, metric)) * 0.08]);
+      edgePairs.push([s, t]);
     }
   }
 
-  const idealLen = Math.max(145, Math.min(240, 125 + Math.sqrt(n) * 18));
-  const repulsionK = idealLen * idealLen * 1.45;
-  const iterations = n > 80 ? 130 : 180;
-  let temp = idealLen * 1.6;
-  const minDist = 84; // prevent label & circle overlap
+  const repulsionK = idealLen * idealLen * 1.4;
+  const incremental = hasExisting && existingCount > 0;
+  const iterations = incremental ? 48 : n > 80 ? 120 : 165;
+  let temp = incremental ? idealLen * 0.55 : idealLen * 1.5;
+  const minDist = 92;
 
   for (let iter = 0; iter < iterations; iter++) {
     dxs.fill(0);
     dys.fill(0);
 
-    // Pairwise repulsion
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         let dx = xs[i] - xs[j];
@@ -264,7 +531,7 @@ function computeLayout(
         const dist = Math.sqrt(distSq);
         let force = repulsionK / distSq;
         if (dist < minDist) {
-          force += (minDist - dist) * 1.8;
+          force += (minDist - dist) * 2.1;
         }
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
@@ -275,12 +542,11 @@ function computeLayout(
       }
     }
 
-    // Spring attraction along edges
-    for (const [s, t, weight] of edgePairs) {
+    for (const [s, t] of edgePairs) {
       const dx = xs[t] - xs[s];
       const dy = ys[t] - ys[s];
       const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const force = ((dist - idealLen) * 0.14) * Math.min(2.2, weight);
+      const force = (dist - idealLen) * 0.14;
       const fx = (dx / dist) * force;
       const fy = (dy / dist) * force;
       dxs[s] += fx;
@@ -289,58 +555,76 @@ function computeLayout(
       dys[t] -= fy;
     }
 
-    // Gentle center gravity (slightly stronger for disconnected components)
     for (let i = 0; i < n; i++) {
-      dxs[i] -= xs[i] * 0.035;
-      dys[i] -= ys[i] * 0.035;
+      if (isAnchored[i]) {
+        // Strong elastic anchor keeps existing nodes rock-steady during live capture
+        dxs[i] += (anchorX[i] - xs[i]) * 0.85;
+        dys[i] += (anchorY[i] - ys[i]) * 0.85;
+      } else {
+        dxs[i] -= xs[i] * 0.032;
+        dys[i] -= ys[i] * 0.032;
+      }
     }
 
-    // Apply displacements capped by cooling temperature
     for (let i = 0; i < n; i++) {
+      if (isLocked[i]) continue;
+      // Existing nodes move at most 18% of step so only minimal room is cleared for newcomers
+      const stepCap = isAnchored[i] ? temp * 0.18 : temp;
       const disp = Math.sqrt(dxs[i] * dxs[i] + dys[i] * dys[i]);
       if (disp > 0) {
-        const capped = Math.min(disp, temp);
+        const capped = Math.min(disp, stepCap);
         xs[i] += (dxs[i] / disp) * capped;
         ys[i] += (dys[i] / disp) * capped;
       }
     }
-    temp *= 0.968;
+    temp *= incremental ? 0.92 : 0.966;
   }
 
-  // Re-center around centroid
-  let cx = 0;
-  let cy = 0;
-  for (let i = 0; i < n; i++) {
-    cx += xs[i];
-    cy += ys[i];
+  if (!incremental) {
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0; i < n; i++) {
+      cx += xs[i];
+      cy += ys[i];
+    }
+    cx /= n;
+    cy /= n;
+    for (let i = 0; i < n; i++) {
+      xs[i] -= cx;
+      ys[i] -= cy;
+    }
   }
-  cx /= n;
-  cy /= n;
-  sorted.forEach((node, i) => {
-    positions[node.id] = { x: xs[i] - cx, y: ys[i] - cy };
+
+  ordered.forEach((node, i) => {
+    positions[node.id] = { x: xs[i], y: ys[i] };
   });
-  return positions;
+  return { positions, radialZones: { innerR: 120, outerR: 280, showRings: false } };
 }
 
-function renderRoleGlyph(role: string, color: string) {
+function renderRoleGlyph(role: string, color: string, animated: boolean) {
   switch (role) {
     case 'dns':
       return (
         <g stroke={color} strokeWidth={1.6} fill="none" strokeLinecap="round" strokeLinejoin="round">
           <circle cx={0} cy={0} r={6.5} />
-          <ellipse cx={0} cy={0} rx={3} ry={6.5} />
+          <ellipse cx={0} cy={0} rx={3} ry={6.5} className={animated ? 'topology-glyph-breathe' : undefined} />
           <line x1={-6.5} y1={0} x2={6.5} y2={0} />
         </g>
       );
     case 'gateway':
       return (
         <g stroke={color} strokeWidth={1.6} fill="none" strokeLinecap="round" strokeLinejoin="round">
-          <rect x={-7} y={-2} width={14} height={6} rx={1.5} />
-          <line x1={-3.5} y1={-2} x2={-5.5} y2={-6.5} />
-          <line x1={3.5} y1={-2} x2={5.5} y2={-6.5} />
-          <circle cx={-3.5} cy={1} r={0.8} fill={color} />
-          <circle cx={0} cy={1} r={0.8} fill={color} />
-          <circle cx={3.5} cy={1} r={0.8} fill={color} />
+          <rect x={-7} y={-1.5} width={14} height={6} rx={1.5} />
+          <line x1={-3.5} y1={-1.5} x2={-5.5} y2={-6} />
+          <line x1={3.5} y1={-1.5} x2={5.5} y2={-6} />
+          <path
+            d="M -2.5 -6.5 Q 0 -9.2 2.5 -6.5"
+            strokeWidth={1.2}
+            className={animated ? 'topology-led-blink' : undefined}
+          />
+          <circle cx={-3.5} cy={1.5} r={0.9} fill={color} className={animated ? 'topology-led-blink' : undefined} />
+          <circle cx={0} cy={1.5} r={0.9} fill={color} />
+          <circle cx={3.5} cy={1.5} r={0.9} fill={color} className={animated ? 'topology-led-blink-alt' : undefined} />
         </g>
       );
     case 'server':
@@ -348,22 +632,35 @@ function renderRoleGlyph(role: string, color: string) {
         <g stroke={color} strokeWidth={1.6} fill="none" strokeLinecap="round" strokeLinejoin="round">
           <rect x={-6.5} y={-6.5} width={13} height={5} rx={1.2} />
           <rect x={-6.5} y={1.5} width={13} height={5} rx={1.2} />
-          <circle cx={-3.5} cy={-4} r={0.7} fill={color} />
-          <circle cx={-3.5} cy={4} r={0.7} fill={color} />
+          <circle cx={-3.5} cy={-4} r={0.9} fill={color} className={animated ? 'topology-led-blink' : undefined} />
+          <circle cx={-3.5} cy={4} r={0.9} fill={color} className={animated ? 'topology-led-blink-alt' : undefined} />
+          <line x1={0} y1={-4} x2={3.5} y2={-4} strokeWidth={1.2} opacity={0.7} />
+          <line x1={0} y1={4} x2={3.5} y2={4} strokeWidth={1.2} opacity={0.7} />
         </g>
       );
     case 'client':
       return (
         <g stroke={color} strokeWidth={1.6} fill="none" strokeLinecap="round" strokeLinejoin="round">
           <rect x={-6} y={-5.5} width={12} height={8} rx={1.2} />
+          <rect
+            x={-4}
+            y={-3.6}
+            width={8}
+            height={4.2}
+            rx={0.5}
+            fill={color}
+            stroke="none"
+            opacity={0.22}
+            className={animated ? 'topology-glyph-breathe' : undefined}
+          />
           <line x1={-8} y1={5} x2={8} y2={5} />
         </g>
       );
     default:
       return (
         <g stroke={color} strokeWidth={1.6} fill="none">
-          <circle cx={0} cy={0} r={4.5} />
-          <circle cx={0} cy={0} r={1.4} fill={color} />
+          <circle cx={0} cy={0} r={4.8} />
+          <circle cx={0} cy={0} r={1.8} fill={color} className={animated ? 'topology-glyph-breathe' : undefined} />
         </g>
       );
   }
@@ -387,6 +684,8 @@ function RoleIcon({ role, size = 14 }: { role: string; size?: number }) {
 export const TopologyView: React.FC<TopologyViewProps> = ({
   sessions,
   refreshToken,
+  resetToken,
+  isLive,
   initialFocusIp,
   onApplyFilter,
   onOpenSessionFlow,
@@ -399,9 +698,17 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const [protocolFilter, setProtocolFilter] = useState('');
   const [anomalyOnly, setAnomalyOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('force');
+  // Default to structured radial layout for clean, predictable readability even during live capture
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('radial');
   const [metricMode, setMetricMode] = useState<MetricMode>('bytes');
   const [showHostnames, setShowHostnames] = useState(true);
+  const [motionEnabled, setMotionEnabled] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return false;
+    }
+    return true;
+  });
+  const [livePaused, setLivePaused] = useState(false);
   const [layoutNonce, setLayoutNonce] = useState(0);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(initialFocusIp || null);
@@ -409,7 +716,21 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
 
+  // Rendered positions (smoothly interpolated toward targetPositionsRef)
   const [positions, setPositions] = useState<Record<string, Point>>({});
+  const [radialZones, setRadialZones] = useState<{ innerR: number; outerR: number; showRings: boolean }>({
+    innerR: 120,
+    outerR: 280,
+    showRings: true,
+  });
+  const [isInterpolating, setIsInterpolating] = useState(false);
+
+  // Live delta activity tracking for packet flow bursts & node ripples
+  const [nodeActivity, setNodeActivity] = useState<Record<string, number>>({});
+  const [edgeActivity, setEdgeActivity] = useState<Record<string, EdgeActivity>>({});
+  const [newlyJoinedIds, setNewlyJoinedIds] = useState<Set<string>>(new Set());
+  const [activityBurstSeq, setActivityBurstSeq] = useState(0);
+
   const [viewport, setViewport] = useState<{ tx: number; ty: number; scale: number }>({
     tx: 0,
     ty: 0,
@@ -419,6 +740,29 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
   const userMovedViewportRef = useRef(false);
+  const hasInitialFitRef = useRef(false);
+
+  // Persistent layout memory across incremental updates
+  const targetPositionsRef = useRef<Record<string, Point>>({});
+  const renderedPositionsRef = useRef<Record<string, Point>>({});
+  const pinnedNodesRef = useRef<Set<string>>(new Set());
+  const seenOrderRef = useRef<Map<string, number>>(new Map());
+  const nextSeenOrderRef = useRef(0);
+  const prevLayoutModeRef = useRef<LayoutMode>(layoutMode);
+  const prevLayoutNonceRef = useRef<number>(layoutNonce);
+  const prevResetTokenRef = useRef<number>(resetToken);
+  const rafRef = useRef<number | null>(null);
+
+  // Activity snapshot refs
+  const prevNodePktsRef = useRef<Map<string, number>>(new Map());
+  const prevEdgePktsRef = useRef<Map<string, { s2t: number; t2s: number }>>(new Map());
+  const activityClearTimerRef = useRef<number | null>(null);
+
+  // Live throttling refs
+  const lastFetchTimeRef = useRef<number>(0);
+  const throttleTimerRef = useRef<number | null>(null);
+  const prevFilterSigRef = useRef<string>('');
+  const prevLivePausedRef = useRef<boolean>(false);
 
   // Pointer drag state (pan canvas or drag node)
   const dragStateRef = useRef<
@@ -444,31 +788,180 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Fetch topology data from backend
+  // Reset layout memory when capture resets (file switch / clear)
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    api
-      .getTopology({
-        protocol: protocolFilter || undefined,
-        anomaly: anomalyOnly || undefined,
-        maxNodes: 150,
-      })
-      .then((res) => {
-        if (!cancelled) {
+    if (prevResetTokenRef.current === resetToken) return;
+    prevResetTokenRef.current = resetToken;
+    targetPositionsRef.current = {};
+    renderedPositionsRef.current = {};
+    pinnedNodesRef.current.clear();
+    seenOrderRef.current.clear();
+    nextSeenOrderRef.current = 0;
+    prevNodePktsRef.current.clear();
+    prevEdgePktsRef.current.clear();
+    hasInitialFitRef.current = false;
+    userMovedViewportRef.current = false;
+    setNodeActivity({});
+    setEdgeActivity({});
+    setNewlyJoinedIds(new Set());
+  }, [resetToken]);
+
+  // Auto-unpause if live capture stops
+  useEffect(() => {
+    if (!isLive && livePaused) {
+      setLivePaused(false);
+    }
+  }, [isLive, livePaused]);
+
+  // Fetch topology data with calm live-capture throttling (immediate on filter/reset/resume)
+  const fetchTopologyNow = useCallback(
+    (cancelledRef: { current: boolean }) => {
+      lastFetchTimeRef.current = Date.now();
+      setLoading((cur) => (data === null ? true : cur));
+      api
+        .getTopology({
+          protocol: protocolFilter || undefined,
+          anomaly: anomalyOnly || undefined,
+          maxNodes: 150,
+        })
+        .then((res) => {
+          if (cancelledRef.current) return;
+
+          // Compute per-node and per-edge traffic deltas for live animations
+          const hadPrev = prevNodePktsRef.current.size > 0;
+          const nextNodePkts = new Map<string, number>();
+          const nextEdgePkts = new Map<string, { s2t: number; t2s: number }>();
+          const nDelta: Record<string, number> = {};
+          const eDelta: Record<string, EdgeActivity> = {};
+          const joined = new Set<string>();
+          let anyDelta = false;
+
+          for (const node of res.nodes || []) {
+            const total = node.packetsIn + node.packetsOut;
+            nextNodePkts.set(node.id, total);
+            const prev = prevNodePktsRef.current.get(node.id);
+            if (prev === undefined) {
+              if (hadPrev) {
+                joined.add(node.id);
+                nDelta[node.id] = total;
+                anyDelta = true;
+              }
+            } else if (total > prev) {
+              nDelta[node.id] = total - prev;
+              anyDelta = true;
+            }
+          }
+
+          for (const edge of res.edges || []) {
+            nextEdgePkts.set(edge.id, { s2t: edge.packetsS2T, t2s: edge.packetsT2S });
+            const prev = prevEdgePktsRef.current.get(edge.id);
+            if (!prev) {
+              if (hadPrev) {
+                eDelta[edge.id] = {
+                  deltaS2T: edge.packetsS2T,
+                  deltaT2S: edge.packetsT2S,
+                  deltaTotal: edge.packets,
+                };
+                anyDelta = true;
+              }
+            } else {
+              const ds = Math.max(0, edge.packetsS2T - prev.s2t);
+              const dt = Math.max(0, edge.packetsT2S - prev.t2s);
+              if (ds + dt > 0) {
+                eDelta[edge.id] = { deltaS2T: ds, deltaT2S: dt, deltaTotal: ds + dt };
+                anyDelta = true;
+              }
+            }
+          }
+
+          prevNodePktsRef.current = nextNodePkts;
+          prevEdgePktsRef.current = nextEdgePkts;
+
           setData(res);
           setLoading(false);
+
+          if (anyDelta) {
+            setNodeActivity(nDelta);
+            setEdgeActivity(eDelta);
+            setNewlyJoinedIds(joined);
+            setActivityBurstSeq((s) => s + 1);
+            if (activityClearTimerRef.current !== null) {
+              window.clearTimeout(activityClearTimerRef.current);
+            }
+            activityClearTimerRef.current = window.setTimeout(() => {
+              setNodeActivity({});
+              setEdgeActivity({});
+              setNewlyJoinedIds(new Set());
+              activityClearTimerRef.current = null;
+            }, 1850);
+          }
+        })
+        .catch(() => {
+          if (!cancelledRef.current) {
+            setLoading(false);
+          }
+        });
+    },
+    [protocolFilter, anomalyOnly, data],
+  );
+
+  useEffect(() => {
+    const cancelledRef = { current: false };
+    const filterSig = `${protocolFilter}|${anomalyOnly}|${resetToken}`;
+    const isFilterOrResetChange = prevFilterSigRef.current !== filterSig;
+    const justResumed = prevLivePausedRef.current && !livePaused;
+    prevFilterSigRef.current = filterSig;
+    prevLivePausedRef.current = livePaused;
+
+    if (isFilterOrResetChange) {
+      prevNodePktsRef.current.clear();
+      prevEdgePktsRef.current.clear();
+      setNodeActivity({});
+      setEdgeActivity({});
+      setNewlyJoinedIds(new Set());
+      hasInitialFitRef.current = false;
+    }
+
+    if (livePaused && !isFilterOrResetChange) {
+      return () => {
+        cancelledRef.current = true;
+      };
+    }
+
+    if (throttleTimerRef.current !== null) {
+      window.clearTimeout(throttleTimerRef.current);
+      throttleTimerRef.current = null;
+    }
+
+    const elapsed = Date.now() - lastFetchTimeRef.current;
+    if (isFilterOrResetChange || justResumed || !isLive || elapsed >= LIVE_THROTTLE_MS) {
+      fetchTopologyNow(cancelledRef);
+    } else {
+      const waitMs = Math.max(250, LIVE_THROTTLE_MS - elapsed);
+      throttleTimerRef.current = window.setTimeout(() => {
+        throttleTimerRef.current = null;
+        if (!cancelledRef.current) {
+          fetchTopologyNow(cancelledRef);
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
+      }, waitMs);
+    }
+
     return () => {
-      cancelled = true;
+      cancelledRef.current = true;
+      if (throttleTimerRef.current !== null) {
+        window.clearTimeout(throttleTimerRef.current);
+        throttleTimerRef.current = null;
+      }
     };
-  }, [protocolFilter, anomalyOnly, refreshToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [protocolFilter, anomalyOnly, refreshToken, resetToken, isLive, livePaused]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (activityClearTimerRef.current !== null) window.clearTimeout(activityClearTimerRef.current);
+    };
+  }, []);
 
   // Apply client-side search filter (matching nodes + their incident edges and immediate peers)
   const { visibleNodes, visibleEdges, matchedNodeIds } = useMemo(() => {
@@ -501,7 +994,6 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
       }
     }
 
-    // Also include nodes on edges matching port/protocol/anomaly query
     const keptEdges: TopologyEdge[] = [];
     const includedNodes = new Set<string>(directMatches);
     for (const edge of allEdges) {
@@ -562,10 +1054,10 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
         setViewport({ tx: size.w / 2, ty: size.h / 2, scale: 1 });
         return;
       }
-      const pad = 90;
-      const bw = Math.max(120, maxX - minX + pad * 2);
-      const bh = Math.max(120, maxY - minY + pad * 2);
-      const scale = Math.max(0.28, Math.min(1.35, Math.min(size.w / bw, size.h / bh)));
+      const pad = 95;
+      const bw = Math.max(140, maxX - minX + pad * 2);
+      const bh = Math.max(140, maxY - minY + pad * 2);
+      const scale = Math.max(0.28, Math.min(1.28, Math.min(size.w / bw, size.h / bh)));
       const cx = (minX + maxX) / 2;
       const cy = (minY + maxY) / 2;
       setViewport({
@@ -577,31 +1069,137 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     [],
   );
 
-  // Recompute node layout when graph node set, layout mode, or explicit relayout changes
-  const graphSignature = useMemo(
-    () => `${visibleNodes.map((n) => n.id).join(',')}|${visibleEdges.length}|${layoutMode}|${layoutNonce}`,
-    [visibleNodes, visibleEdges.length, layoutMode, layoutNonce],
+  // Smooth cubic ease-out interpolation between current rendered positions and new target positions
+  const animatePositionsTo = useCallback(
+    (nextTargets: Record<string, Point>, animate: boolean) => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      const startPos = renderedPositionsRef.current;
+      const keys = Object.keys(nextTargets);
+
+      // Check if any existing node actually moved > 0.5px
+      let needsMotion = false;
+      if (animate && keys.length > 0 && Object.keys(startPos).length > 0) {
+        for (const id of keys) {
+          const prev = startPos[id];
+          const next = nextTargets[id];
+          if (prev && (Math.abs(prev.x - next.x) > 0.5 || Math.abs(prev.y - next.y) > 0.5)) {
+            needsMotion = true;
+            break;
+          }
+        }
+      }
+
+      targetPositionsRef.current = nextTargets;
+
+      if (!needsMotion) {
+        renderedPositionsRef.current = nextTargets;
+        setPositions(nextTargets);
+        setIsInterpolating(false);
+        return;
+      }
+
+      const fromMap: Record<string, Point> = {};
+      for (const id of keys) {
+        fromMap[id] = startPos[id] ?? nextTargets[id];
+      }
+
+      const durationMs = 380;
+      const startTime = performance.now();
+      setIsInterpolating(true);
+
+      const step = (now: number) => {
+        const rawT = Math.min(1, (now - startTime) / durationMs);
+        const eased = 1 - Math.pow(1 - rawT, 3);
+        const interp: Record<string, Point> = {};
+        for (const id of keys) {
+          const a = fromMap[id];
+          const b = nextTargets[id];
+          interp[id] = {
+            x: a.x + (b.x - a.x) * eased,
+            y: a.y + (b.y - a.y) * eased,
+          };
+        }
+        renderedPositionsRef.current = interp;
+        setPositions(interp);
+
+        if (rawT < 1) {
+          rafRef.current = requestAnimationFrame(step);
+        } else {
+          rafRef.current = null;
+          renderedPositionsRef.current = nextTargets;
+          setPositions(nextTargets);
+          setIsInterpolating(false);
+        }
+      };
+
+      rafRef.current = requestAnimationFrame(step);
+    },
+    [],
   );
 
+  // Order-independent structural signature: sorted node IDs (immune to traffic-rank swaps!)
+  const structuralSignature = useMemo(() => {
+    const sortedNodeIds = visibleNodes.map((n) => n.id).sort().join(',');
+    const sortedEdgeIds = visibleEdges.map((e) => e.id).sort().join(',');
+    return `${sortedNodeIds}|${sortedEdgeIds}|${layoutMode}|${layoutNonce}`;
+  }, [visibleNodes, visibleEdges, layoutMode, layoutNonce]);
+
   useEffect(() => {
-    const nextPos = computeLayout(visibleNodes, visibleEdges, layoutMode, metricMode);
-    setPositions(nextPos);
-    userMovedViewportRef.current = false;
-    fitPositionsToViewport(nextPos, visibleNodes, canvasSize);
+    // Record stable first-seen order for newly observed nodes
+    for (const node of visibleNodes) {
+      if (!seenOrderRef.current.has(node.id)) {
+        seenOrderRef.current.set(node.id, nextSeenOrderRef.current++);
+      }
+    }
+
+    const modeChanged = prevLayoutModeRef.current !== layoutMode;
+    const explicitRelayout = prevLayoutNonceRef.current !== layoutNonce;
+    prevLayoutModeRef.current = layoutMode;
+    prevLayoutNonceRef.current = layoutNonce;
+
+    const forceFullReset = modeChanged || explicitRelayout;
+    if (forceFullReset) {
+      pinnedNodesRef.current.clear();
+    }
+
+    const result = computeLayout(
+      visibleNodes,
+      visibleEdges,
+      layoutMode,
+      targetPositionsRef.current,
+      pinnedNodesRef.current,
+      seenOrderRef.current,
+      forceFullReset,
+    );
+
+    setRadialZones(result.radialZones);
+    animatePositionsTo(result.positions, motionEnabled);
+
+    // Only auto-fit viewport on initial load, layout mode switch, or explicit re-layout.
+    // Never yank the user's camera during incremental live packet arrivals!
+    if (visibleNodes.length > 0 && (!hasInitialFitRef.current || forceFullReset)) {
+      hasInitialFitRef.current = true;
+      userMovedViewportRef.current = false;
+      fitPositionsToViewport(result.positions, visibleNodes, canvasSize);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphSignature]);
+  }, [structuralSignature]);
 
   // Re-fit smoothly on container resize until the user manually pans or zooms
   useEffect(() => {
-    if (!userMovedViewportRef.current && visibleNodes.length > 0 && Object.keys(positions).length > 0) {
-      fitPositionsToViewport(positions, visibleNodes, canvasSize);
+    if (!userMovedViewportRef.current && visibleNodes.length > 0 && Object.keys(targetPositionsRef.current).length > 0) {
+      fitPositionsToViewport(targetPositionsRef.current, visibleNodes, canvasSize);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasSize.w, canvasSize.h]);
 
   const handleFitView = () => {
     userMovedViewportRef.current = false;
-    fitPositionsToViewport(positions, visibleNodes, canvasSize);
+    fitPositionsToViewport(targetPositionsRef.current, visibleNodes, canvasSize);
   };
 
   const handleZoomBy = (factor: number) => {
@@ -685,12 +1283,16 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
         ty: ds.origTy + dy,
       }));
     } else if (ds.kind === 'node') {
+      const nextPt = {
+        x: ds.origX + dx / viewport.scale,
+        y: ds.origY + dy / viewport.scale,
+      };
+      pinnedNodesRef.current.add(ds.nodeId);
+      targetPositionsRef.current = { ...targetPositionsRef.current, [ds.nodeId]: nextPt };
+      renderedPositionsRef.current = { ...renderedPositionsRef.current, [ds.nodeId]: nextPt };
       setPositions((prev) => ({
         ...prev,
-        [ds.nodeId]: {
-          x: ds.origX + dx / viewport.scale,
-          y: ds.origY + dy / viewport.scale,
-        },
+        [ds.nodeId]: nextPt,
       }));
     }
   };
@@ -727,6 +1329,21 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     () => Math.max(1, ...visibleEdges.map((e) => edgeTraffic(e, metricMode))),
     [visibleEdges, metricMode],
   );
+
+  // Pick top edges eligible for particle flow animation (keeps 60fps on large captures)
+  const animatedEdgeIds = useMemo(() => {
+    if (!motionEnabled) return new Set<string>();
+    if (visibleEdges.length <= MAX_ANIMATED_EDGES) {
+      return new Set(visibleEdges.map((e) => e.id));
+    }
+    const ranked = [...visibleEdges].sort((a, b) => {
+      const aAct = edgeActivity[a.id]?.deltaTotal ?? 0;
+      const bAct = edgeActivity[b.id]?.deltaTotal ?? 0;
+      if (aAct !== bAct) return bAct - aAct;
+      return edgeTraffic(b, metricMode) - edgeTraffic(a, metricMode);
+    });
+    return new Set(ranked.slice(0, MAX_ANIMATED_EDGES).map((e) => e.id));
+  }, [motionEnabled, visibleEdges, edgeActivity, metricMode]);
 
   // Active focus neighborhood (hover takes priority over selection for highlighting)
   const focusNodeId = hoveredNodeId ?? selectedNodeId;
@@ -834,6 +1451,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     setSelectedEdgeId(null);
     const pt = positions[nodeId];
     if (pt) {
+      userMovedViewportRef.current = true;
       setViewport((vp) => ({
         ...vp,
         tx: canvasSize.w / 2 - pt.x * vp.scale,
@@ -956,16 +1574,16 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
         <div className="topology-toolbar-group">
           <div className="topology-segmented" role="group" aria-label="Layout mode">
-            {(['force', 'radial', 'circle'] as LayoutMode[]).map((mode) => (
+            {(['radial', 'force', 'circle'] as LayoutMode[]).map((mode) => (
               <button
                 key={mode}
                 className={`topology-seg-btn ${layoutMode === mode ? 'active' : ''}`}
                 onClick={() => setLayoutMode(mode)}
               >
-                {mode === 'force'
-                  ? t('topology.layoutForce')
-                  : mode === 'radial'
-                    ? t('topology.layoutRadial')
+                {mode === 'radial'
+                  ? t('topology.layoutRadial')
+                  : mode === 'force'
+                    ? t('topology.layoutForce')
                     : t('topology.layoutCircle')}
               </button>
             ))}
@@ -994,6 +1612,26 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
             <Tag size={12} />
             {showHostnames ? t('topology.labelsHost') : t('topology.labelsIp')}
           </button>
+
+          <button
+            className={`btn btn-xs ${motionEnabled ? 'active' : ''}`}
+            onClick={() => setMotionEnabled((v) => !v)}
+            title={t('topology.motionTitle')}
+          >
+            <Sparkles size={12} />
+            {motionEnabled ? t('topology.motionOn') : t('topology.motionOff')}
+          </button>
+
+          {isLive && (
+            <button
+              className={`btn btn-xs ${livePaused ? 'btn-danger' : ''}`}
+              onClick={() => setLivePaused((v) => !v)}
+              title={t('topology.liveSyncTitle')}
+            >
+              {livePaused ? <Play size={11} fill="currentColor" /> : <Pause size={11} />}
+              {livePaused ? t('topology.liveResume') : t('topology.livePause')}
+            </button>
+          )}
 
           <button
             className="btn btn-xs"
@@ -1042,7 +1680,77 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
             >
+              <defs>
+                {/* Soft neon glow filter for packet particles & active beacons */}
+                <filter id="topo-glow" x="-60%" y="-60%" width="220%" height="220%">
+                  <feGaussianBlur stdDeviation="2.6" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+
+                {/* Subtle radial shading for nodes */}
+                <radialGradient id="topo-node-gloss" cx="32%" cy="28%" r="72%">
+                  <stop offset="0%" stopColor="var(--text-0)" stopOpacity="0.11" />
+                  <stop offset="100%" stopColor="var(--bg-0)" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+
               <g transform={`translate(${viewport.tx}, ${viewport.ty}) scale(${viewport.scale})`}>
+                {/* Concentric Zone Guides in Radial Layout */}
+                {layoutMode === 'radial' && radialZones.showRings && visibleNodes.length > 1 && (
+                  <g className="topology-zone-guides" style={{ pointerEvents: 'none' }}>
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={radialZones.innerR}
+                      fill="var(--emerald)"
+                      fillOpacity={0.025}
+                      stroke="var(--emerald)"
+                      strokeOpacity={0.2}
+                      strokeWidth={1}
+                      strokeDasharray="5 5"
+                    />
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={radialZones.outerR}
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeOpacity={0.18}
+                      strokeWidth={1}
+                      strokeDasharray="6 6"
+                    />
+                    <text
+                      x={0}
+                      y={-radialZones.innerR - 8}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fontWeight={700}
+                      letterSpacing="0.08em"
+                      fontFamily="var(--mono)"
+                      fill="var(--emerald)"
+                      opacity={0.55}
+                    >
+                      {t('topology.zoneLocal')}
+                    </text>
+                    <text
+                      x={0}
+                      y={-radialZones.outerR - 8}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fontWeight={700}
+                      letterSpacing="0.08em"
+                      fontFamily="var(--mono)"
+                      fill="var(--accent)"
+                      opacity={0.55}
+                    >
+                      {t('topology.zoneExternal')}
+                    </text>
+                  </g>
+                )}
+
                 {/* Edges Layer */}
                 <g className="topology-edges">
                   {visibleEdges.map((edge) => {
@@ -1056,6 +1764,8 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const dimmed = hasFocus && !isHighlighted;
                     const strokeWidth = edgeStrokeWidth(edge, maxEdgeTraffic, metricMode);
                     const baseColor = edge.anomalyCount > 0 ? 'var(--rose)' : protocolColor(edge.primaryProto);
+                    const act = edgeActivity[edge.id];
+                    const hasLiveBurst = Boolean(act && act.deltaTotal > 0);
 
                     const dx = p2.x - p1.x;
                     const dy = p2.y - p1.y;
@@ -1068,15 +1778,48 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const r1 = srcNode ? nodeRadius(srcNode, maxNodeTraffic, metricMode) : 20;
                     const r2 = dstNode ? nodeRadius(dstNode, maxNodeTraffic, metricMode) : 20;
 
-                    const x1 = p1.x + ux * (r1 + 3);
-                    const y1 = p1.y + uy * (r1 + 3);
-                    const x2 = p2.x - ux * (r2 + 4);
-                    const y2 = p2.y - uy * (r2 + 4);
+                    const x1 = p1.x + ux * (r1 + 4);
+                    const y1 = p1.y + uy * (r1 + 4);
+                    const x2 = p2.x - ux * (r2 + 5);
+                    const y2 = p2.y - uy * (r2 + 5);
 
-                    const mx = (x1 + x2) / 2;
-                    const my = (y1 + y2) / 2;
-                    const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    // Subtle deterministic curve offset so parallel/nearby links stay visually distinct
+                    const curveSign = hashString(edge.id) % 2 === 0 ? 1 : -1;
+                    const curveMag = Math.min(24, len * 0.09) * curveSign;
+                    const nx = -uy;
+                    const ny = ux;
+                    const cx = (x1 + x2) / 2 + nx * curveMag;
+                    const cy = (y1 + y2) / 2 + ny * curveMag;
+
+                    // Quadratic Bézier midpoint (t = 0.5)
+                    const mx = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
+                    const my = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
+                    const angleDeg = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
                     const isBidi = edge.packetsS2T > 0 && edge.packetsT2S > 0;
+
+                    const forwardPath = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+                    const reversePath = `M ${x2.toFixed(1)} ${y2.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+
+                    // Dynamic particle speed: faster when active/heavy, calmer when quiet
+                    const trafficRatio = Math.log1p(edgeTraffic(edge, metricMode)) / Math.log1p(maxEdgeTraffic);
+                    const baseDur = hasLiveBurst
+                      ? Math.max(1.05, 1.75 - Math.min(0.6, Math.log1p(act.deltaTotal) * 0.14))
+                      : isLive
+                        ? 4.6 - trafficRatio * 1.4
+                        : 4.0 - trafficRatio * 2.1;
+                    const showParticles =
+                      motionEnabled &&
+                      !isDragging &&
+                      !isInterpolating &&
+                      !dimmed &&
+                      len > 48 &&
+                      (animatedEdgeIds.has(edge.id) || isSelected || isHovered || hasLiveBurst);
+                    const showFwdParticle =
+                      showParticles && (!isLive || hasLiveBurst || isSelected || isHovered || (act?.deltaS2T ?? 0) > 0 || edge.packetsS2T > 0);
+                    const showRevParticle =
+                      showParticles && isBidi && (!isLive || (act?.deltaT2S ?? 0) > 0 || isSelected || isHovered);
+
+                    const phaseOffset = ((hashString(edge.id) % 100) / 100) * baseDur;
 
                     return (
                       <g
@@ -1092,70 +1835,137 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                         }}
                       >
                         {/* Wide invisible hit target for easy clicking */}
-                        <line
-                          x1={x1}
-                          y1={y1}
-                          x2={x2}
-                          y2={y2}
+                        <path
+                          d={forwardPath}
+                          fill="none"
                           stroke="transparent"
-                          strokeWidth={Math.max(14, strokeWidth + 10)}
+                          strokeWidth={Math.max(15, strokeWidth + 10)}
                         />
 
-                        {/* Glow halo when selected or anomalous */}
-                        {(isSelected || isHovered || (edge.anomalyCount > 0 && !dimmed)) && (
-                          <line
-                            x1={x1}
-                            y1={y1}
-                            x2={x2}
-                            y2={y2}
+                        {/* Glow halo when selected, hovered, live burst, or anomalous */}
+                        {(isSelected || isHovered || hasLiveBurst || (edge.anomalyCount > 0 && !dimmed)) && (
+                          <path
+                            d={forwardPath}
+                            fill="none"
                             stroke={baseColor}
-                            strokeWidth={strokeWidth + (isSelected ? 5 : 3.5)}
-                            strokeOpacity={isSelected ? 0.28 : 0.16}
+                            strokeWidth={strokeWidth + (isSelected ? 6 : hasLiveBurst ? 5 : 3.5)}
+                            strokeOpacity={isSelected ? 0.3 : hasLiveBurst ? 0.24 : 0.15}
                             strokeLinecap="round"
                           />
                         )}
 
-                        {/* Main edge line */}
-                        <line
-                          x1={x1}
-                          y1={y1}
-                          x2={x2}
-                          y2={y2}
+                        {/* Main curved edge line */}
+                        <path
+                          d={forwardPath}
+                          fill="none"
                           stroke={baseColor}
                           strokeWidth={isSelected || isHovered ? strokeWidth + 1 : strokeWidth}
-                          strokeOpacity={dimmed ? 0.14 : isSelected || isHovered || isHighlighted ? 0.95 : 0.58}
+                          strokeOpacity={
+                            dimmed ? 0.13 : isSelected || isHovered || isHighlighted || hasLiveBurst ? 0.94 : 0.56
+                          }
                           strokeDasharray={
-                            isSelected || isHovered
-                              ? '8 4'
-                              : edge.anomalyCount > 0
-                                ? '6 4'
+                            edge.anomalyCount > 0
+                              ? '6 4'
+                              : isSelected || isHovered
+                                ? '8 5'
                                 : undefined
                           }
-                          className={isSelected || isHovered ? 'topology-edge-animated' : undefined}
+                          className={
+                            motionEnabled && (isSelected || isHovered || edge.anomalyCount > 0)
+                              ? 'topology-edge-animated'
+                              : undefined
+                          }
                           strokeLinecap="round"
                         />
 
-                        {/* Directional chevron at midpoint (Source -> Target) */}
+                        {/* Subtle animated flowing shimmer overlay on active/heavy links */}
+                        {motionEnabled && !dimmed && (hasLiveBurst || isSelected || isHovered) && (
+                          <path
+                            d={forwardPath}
+                            fill="none"
+                            stroke={baseColor}
+                            strokeWidth={Math.max(1.6, strokeWidth * 0.72)}
+                            strokeOpacity={0.75}
+                            strokeDasharray="4 16"
+                            strokeLinecap="round"
+                            className="topology-edge-stream"
+                          />
+                        )}
+
+                        {/* Animated packet flow pulses (Source -> Target) */}
+                        {showFwdParticle && (
+                          <circle
+                            r={hasLiveBurst || isSelected ? 3.5 : 2.6}
+                            fill={baseColor}
+                            filter="url(#topo-glow)"
+                            opacity={hasLiveBurst || isSelected || isHovered ? 1 : isLive ? 0.55 : 0.85}
+                            style={{ pointerEvents: 'none' }}
+                          >
+                            <animateMotion
+                              dur={`${baseDur.toFixed(2)}s`}
+                              begin={`-${phaseOffset.toFixed(2)}s`}
+                              repeatCount="indefinite"
+                              path={forwardPath}
+                            />
+                          </circle>
+                        )}
+
+                        {/* Secondary staggered pulse on heavy or active burst links */}
+                        {showFwdParticle && (hasLiveBurst || trafficRatio > 0.65 || isSelected) && (
+                          <circle
+                            r={hasLiveBurst ? 2.8 : 2.1}
+                            fill="#ffffff"
+                            fillOpacity={0.85}
+                            style={{ pointerEvents: 'none' }}
+                          >
+                            <animateMotion
+                              dur={`${baseDur.toFixed(2)}s`}
+                              begin={`-${(phaseOffset + baseDur * 0.5).toFixed(2)}s`}
+                              repeatCount="indefinite"
+                              path={forwardPath}
+                            />
+                          </circle>
+                        )}
+
+                        {/* Animated return packet pulse (Target -> Source for bidirectional links) */}
+                        {showRevParticle && (
+                          <circle
+                            r={hasLiveBurst || isSelected ? 2.9 : 2.2}
+                            fill="var(--emerald)"
+                            filter="url(#topo-glow)"
+                            opacity={hasLiveBurst || isSelected || isHovered ? 0.92 : 0.62}
+                            style={{ pointerEvents: 'none' }}
+                          >
+                            <animateMotion
+                              dur={`${(baseDur * 1.18).toFixed(2)}s`}
+                              begin={`-${(phaseOffset * 0.7).toFixed(2)}s`}
+                              repeatCount="indefinite"
+                              path={reversePath}
+                            />
+                          </circle>
+                        )}
+
+                        {/* Directional chevron at curve midpoint */}
                         {len > 65 && !dimmed && (
                           <g transform={`translate(${mx}, ${my}) rotate(${angleDeg})`}>
                             <path
-                              d="M -4 -3.5 L 3.5 0 L -4 3.5"
+                              d="M -3.8 -3.2 L 3.4 0 L -3.8 3.2"
                               fill="none"
                               stroke={baseColor}
-                              strokeWidth={1.8}
+                              strokeWidth={1.7}
                               strokeLinecap="round"
                               strokeLinejoin="round"
-                              opacity={isSelected || isHovered ? 1 : 0.82}
+                              opacity={isSelected || isHovered ? 1 : 0.78}
                             />
                             {isBidi && (
                               <path
-                                d="M -7 -2.5 L -12 0 L -7 2.5"
+                                d="M -6.8 -2.3 L -11.5 0 L -6.8 2.3"
                                 fill="none"
                                 stroke={baseColor}
-                                strokeWidth={1.4}
+                                strokeWidth={1.35}
                                 strokeLinecap="round"
                                 strokeLinejoin="round"
-                                opacity={0.65}
+                                opacity={0.58}
                               />
                             )}
                           </g>
@@ -1163,17 +1973,17 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
                         {/* Edge pill label when selected, hovered, or connected to focused node */}
                         {(isSelected || isHovered || (hasFocus && isHighlighted)) && len > 70 && (
-                          <g transform={`translate(${mx}, ${my - 14})`} style={{ pointerEvents: 'none' }}>
+                          <g transform={`translate(${mx}, ${my - 15})`} style={{ pointerEvents: 'none' }}>
                             <rect
-                              x={-48}
+                              x={-50}
                               y={-10}
-                              width={96}
+                              width={100}
                               height={18}
                               rx={9}
                               fill="var(--bg-1)"
                               stroke={baseColor}
                               strokeWidth={1}
-                              opacity={0.94}
+                              opacity={0.95}
                             />
                             <text
                               textAnchor="middle"
@@ -1205,6 +2015,15 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const isSearchMatch = matchedNodeIds.has(node.id);
                     const dimmed = hasFocus && !isHighlighted;
                     const ringColor = scopeStrokeColor(node.scope);
+                    const nodeColor = node.anomalyCount > 0 ? 'var(--rose)' : ringColor;
+                    const deltaPkts = nodeActivity[node.id] ?? 0;
+                    const isNewlyJoined = newlyJoinedIds.has(node.id);
+                    const isHubOrInfra =
+                      node.role === 'gateway' ||
+                      node.role === 'dns' ||
+                      node.degree >= 3 ||
+                      nodeTotalTraffic(node, metricMode) >= maxNodeTraffic * 0.55;
+
                     const displayPrimary =
                       showHostnames && node.hostnames && node.hostnames.length > 0
                         ? node.hostnames[0]
@@ -1227,105 +2046,174 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                         onMouseEnter={() => setHoveredNodeId(node.id)}
                         onMouseLeave={() => setHoveredNodeId((cur) => (cur === node.id ? null : cur))}
                       >
-                        {/* Outer focus / search halo */}
-                        {(isSelected || isHovered || isSearchMatch) && (
+                        <g className={motionEnabled && isNewlyJoined ? 'topology-node-enter' : undefined}>
+                          {/* Live traffic burst / newly joined expanding radar ripple */}
+                          {motionEnabled && !dimmed && (deltaPkts > 0 || isNewlyJoined) && (
+                            <circle
+                              key={`ripple-${node.id}-${activityBurstSeq}`}
+                              r={r}
+                              fill="none"
+                              stroke={isNewlyJoined ? 'var(--amber)' : nodeColor}
+                              strokeWidth={2}
+                              className="topology-ripple"
+                              style={{ pointerEvents: 'none' }}
+                            />
+                          )}
+
+                          {/* Anomaly pulsing beacon halo */}
+                          {motionEnabled && !dimmed && node.anomalyCount > 0 && (
+                            <circle
+                              r={r + 4}
+                              fill="none"
+                              stroke="var(--rose)"
+                              strokeWidth={1.8}
+                              className="topology-alert-pulse"
+                              style={{ pointerEvents: 'none' }}
+                            />
+                          )}
+
+                          {/* Graceful rotating orbital ring on hub / infra / selected nodes */}
+                          {motionEnabled && !dimmed && (isHubOrInfra || isSelected) && (
+                            <circle
+                              r={r + 5.5}
+                              fill="none"
+                              stroke={isSelected ? 'var(--accent)' : nodeColor}
+                              strokeWidth={1.1}
+                              strokeDasharray="6 8"
+                              strokeOpacity={isSelected ? 0.72 : 0.34}
+                              className="topology-orbit"
+                              style={{ pointerEvents: 'none' }}
+                            />
+                          )}
+
+                          {/* Outer focus / search halo */}
+                          {(isSelected || isHovered || isSearchMatch) && (
+                            <circle
+                              r={r + 8}
+                              fill={isSelected ? 'var(--accent-dim)' : 'transparent'}
+                              stroke={isSearchMatch && !isSelected ? 'var(--amber)' : 'var(--accent)'}
+                              strokeWidth={isSelected ? 2 : 1.5}
+                              strokeDasharray={isSearchMatch && !isSelected ? '4 3' : undefined}
+                              opacity={0.92}
+                            />
+                          )}
+
+                          {/* Node body */}
                           <circle
-                            r={r + 7}
-                            fill={isSelected ? 'var(--accent-dim)' : 'transparent'}
-                            stroke={isSearchMatch && !isSelected ? 'var(--amber)' : 'var(--accent)'}
-                            strokeWidth={isSelected ? 2 : 1.5}
-                            strokeDasharray={isSearchMatch && !isSelected ? '4 3' : undefined}
-                            opacity={0.9}
+                            r={r}
+                            fill="var(--bg-1)"
+                            stroke={nodeColor}
+                            strokeWidth={isSelected || isHovered ? 2.8 : 2}
+                            strokeDasharray={node.scope === 'public' ? '4 2.5' : undefined}
+                            filter={isSelected || deltaPkts > 0 ? 'url(#topo-glow)' : undefined}
                           />
-                        )}
 
-                        {/* Node body */}
-                        <circle
-                          r={r}
-                          fill="var(--bg-1)"
-                          stroke={node.anomalyCount > 0 ? 'var(--rose)' : ringColor}
-                          strokeWidth={isSelected || isHovered ? 2.8 : 2}
-                          strokeDasharray={node.scope === 'public' ? '4 2.5' : undefined}
-                        />
+                          {/* Inner subtle scope tint + radial gloss */}
+                          <circle
+                            r={Math.max(4, r - 2.5)}
+                            fill={ringColor}
+                            fillOpacity={isSelected || isHovered ? 0.18 : deltaPkts > 0 ? 0.15 : 0.08}
+                          />
+                          <circle r={Math.max(4, r - 2.5)} fill="url(#topo-node-gloss)" />
 
-                        {/* Inner subtle tint */}
-                        <circle
-                          r={Math.max(4, r - 3)}
-                          fill={ringColor}
-                          fillOpacity={isSelected || isHovered ? 0.16 : 0.09}
-                        />
+                          {/* Animated role icon glyph */}
+                          {renderRoleGlyph(node.role, nodeColor, motionEnabled && !dimmed)}
 
-                        {/* Role icon glyph */}
-                        {renderRoleGlyph(node.role, node.anomalyCount > 0 ? 'var(--rose)' : ringColor)}
+                          {/* Anomaly indicator badge */}
+                          {node.anomalyCount > 0 && (
+                            <g transform={`translate(${r * 0.72}, ${-r * 0.72})`}>
+                              <circle r={5.5} fill="var(--rose)" stroke="var(--bg-0)" strokeWidth={1.6} />
+                              <text
+                                textAnchor="middle"
+                                y={3}
+                                fontSize={8}
+                                fontWeight={800}
+                                fill="#fff"
+                                style={{ pointerEvents: 'none' }}
+                              >
+                                !
+                              </text>
+                            </g>
+                          )}
 
-                        {/* Anomaly indicator dot */}
-                        {node.anomalyCount > 0 && (
-                          <g transform={`translate(${r * 0.72}, ${-r * 0.72})`}>
-                            <circle r={5.5} fill="var(--rose)" stroke="var(--bg-0)" strokeWidth={1.6} />
+                          {/* Live delta badge when packets just arrived */}
+                          {deltaPkts > 0 && isLive && !dimmed && (
+                            <g transform={`translate(${-r * 0.75}, ${-r * 0.75})`} style={{ pointerEvents: 'none' }}>
+                              <rect
+                                x={-14}
+                                y={-7}
+                                width={28}
+                                height={14}
+                                rx={7}
+                                fill="var(--accent)"
+                                stroke="var(--bg-0)"
+                                strokeWidth={1.2}
+                              />
+                              <text
+                                textAnchor="middle"
+                                y={3}
+                                fontSize={8}
+                                fontFamily="var(--mono)"
+                                fontWeight={700}
+                                fill="#fff"
+                              >
+                                +{deltaPkts > 99 ? '99' : deltaPkts}
+                              </text>
+                            </g>
+                          )}
+
+                          {/* Node label */}
+                          <g transform={`translate(0, ${r + 14})`} style={{ pointerEvents: 'none' }}>
                             <text
                               textAnchor="middle"
-                              y={3}
-                              fontSize={8}
-                              fontWeight={800}
-                              fill="#fff"
-                              style={{ pointerEvents: 'none' }}
+                              fontSize={11}
+                              fontWeight={isSelected || isHovered ? 700 : 600}
+                              fontFamily="var(--mono)"
+                              fill="var(--bg-0)"
+                              stroke="var(--bg-0)"
+                              strokeWidth={4}
+                              strokeLinejoin="round"
+                              opacity={0.88}
                             >
-                              !
+                              {shortPrimary}
                             </text>
+                            <text
+                              textAnchor="middle"
+                              fontSize={11}
+                              fontWeight={isSelected || isHovered ? 700 : 600}
+                              fontFamily="var(--mono)"
+                              fill={isSelected ? 'var(--accent)' : 'var(--text-0)'}
+                            >
+                              {shortPrimary}
+                            </text>
+
+                            {displaySub && (
+                              <>
+                                <text
+                                  textAnchor="middle"
+                                  y={12.5}
+                                  fontSize={9.5}
+                                  fontFamily="var(--mono)"
+                                  fill="var(--bg-0)"
+                                  stroke="var(--bg-0)"
+                                  strokeWidth={3.5}
+                                  strokeLinejoin="round"
+                                  opacity={0.85}
+                                >
+                                  {displaySub}
+                                </text>
+                                <text
+                                  textAnchor="middle"
+                                  y={12.5}
+                                  fontSize={9.5}
+                                  fontFamily="var(--mono)"
+                                  fill="var(--text-2)"
+                                >
+                                  {displaySub}
+                                </text>
+                              </>
+                            )}
                           </g>
-                        )}
-
-                        {/* Node label */}
-                        <g transform={`translate(0, ${r + 14})`} style={{ pointerEvents: 'none' }}>
-                          <text
-                            textAnchor="middle"
-                            fontSize={11}
-                            fontWeight={isSelected || isHovered ? 700 : 600}
-                            fontFamily="var(--mono)"
-                            fill="var(--bg-0)"
-                            stroke="var(--bg-0)"
-                            strokeWidth={4}
-                            strokeLinejoin="round"
-                            opacity={0.88}
-                          >
-                            {shortPrimary}
-                          </text>
-                          <text
-                            textAnchor="middle"
-                            fontSize={11}
-                            fontWeight={isSelected || isHovered ? 700 : 600}
-                            fontFamily="var(--mono)"
-                            fill={isSelected ? 'var(--accent)' : 'var(--text-0)'}
-                          >
-                            {shortPrimary}
-                          </text>
-
-                          {displaySub && (
-                            <>
-                              <text
-                                textAnchor="middle"
-                                y={12.5}
-                                fontSize={9.5}
-                                fontFamily="var(--mono)"
-                                fill="var(--bg-0)"
-                                stroke="var(--bg-0)"
-                                strokeWidth={3.5}
-                                strokeLinejoin="round"
-                                opacity={0.85}
-                              >
-                                {displaySub}
-                              </text>
-                              <text
-                                textAnchor="middle"
-                                y={12.5}
-                                fontSize={9.5}
-                                fontFamily="var(--mono)"
-                                fill="var(--text-2)"
-                              >
-                                {displaySub}
-                              </text>
-                            </>
-                          )}
                         </g>
                       </g>
                     );
@@ -1363,6 +2251,11 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                 edges: visibleEdges.length.toLocaleString(),
               })}
             </span>
+            {isLive && (
+              <span className={`badge ${livePaused ? 'badge-amber' : 'badge-emerald'}`}>
+                {livePaused ? t('topology.livePausedBadge') : 'LIVE'}
+              </span>
+            )}
             {data?.truncated && (
               <span className="badge badge-amber">
                 {t('topology.truncatedHint', {

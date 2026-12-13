@@ -150,6 +150,7 @@ export const App: React.FC = () => {
   const [followSessionId, setFollowSessionId] = useState<number | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [topologyRefreshToken, setTopologyRefreshToken] = useState(0);
+  const [topologyResetToken, setTopologyResetToken] = useState(0);
 
   // Native OS local file picker & direct-from-disk loading state
   const [pickingLocalFile, setPickingLocalFile] = useState(false);
@@ -621,6 +622,7 @@ export const App: React.FC = () => {
       setSearchSpans([]);
       setSearchHighlightQuery('');
       setMarkedOnly(false);
+      setTopologyResetToken((n) => n + 1);
       visibleRangeRef.current = { start: 0, end: 100 };
       try {
         sessionStorage.removeItem(PACKET_SCROLL_KEY);
@@ -1221,6 +1223,8 @@ export const App: React.FC = () => {
           <TopologyView
             sessions={sessions}
             refreshToken={topologyRefreshToken}
+            resetToken={topologyResetToken}
+            isLive={Boolean(status?.live.running)}
             initialFocusIp={initialView.topologyFocusIp}
             onApplyFilter={handleApplyFilterFromAnalytics}
             onOpenSessionFlow={handleOpenSessionFlow}
