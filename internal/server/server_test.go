@@ -151,10 +151,31 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("expected >= 3 search hits, got %d", searchRes.Total)
 	}
 
-	// 6. Analytics
+	// 6. Analytics & Topology
 	rec = doReq(h, http.MethodGet, "/api/analytics", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/analytics failed: status=%d", rec.Code)
+	}
+
+	rec = doReq(h, http.MethodGet, "/api/topology", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/topology failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var topoRes struct {
+		TotalNodes int   `json:"totalNodes"`
+		Nodes      []any `json:"nodes"`
+		Edges      []any `json:"edges"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &topoRes); err != nil {
+		t.Fatalf("decode topology failed: %v", err)
+	}
+	if topoRes.TotalNodes < 6 || len(topoRes.Nodes) < 6 || len(topoRes.Edges) < 5 {
+		t.Fatalf("unexpected topology response: %+v", topoRes)
+	}
+
+	rec = doReq(h, http.MethodGet, "/api/topology?protocol=HTTP&maxNodes=5", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/topology filtered failed: status=%d", rec.Code)
 	}
 
 	// 7. Export PCAP & Re-open directly from local disk

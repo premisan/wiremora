@@ -249,7 +249,55 @@ export interface AnalyticsData {
   timeline: { relSec: number; endRelSec?: number; timestamp?: string; packets: number; bytes: number; anomalies: number }[];
 }
 
-export type ActiveTab = 'packets' | 'sessions' | 'search' | 'analytics';
+export interface TopologyNode {
+  id: string;
+  label: string;
+  ip: string;
+  hostnames?: string[];
+  scope: 'private' | 'public' | 'loopback' | 'multicast' | 'linklocal' | 'other' | string;
+  role: 'client' | 'server' | 'dns' | 'gateway' | 'peer' | string;
+  packetsIn: number;
+  packetsOut: number;
+  bytesIn: number;
+  bytesOut: number;
+  sessionCount: number;
+  anomalyCount: number;
+  protocols: string[];
+  topPorts?: number[];
+  degree: number;
+}
+
+export interface TopologyEdge {
+  id: string;
+  source: string;
+  target: string;
+  packets: number;
+  bytes: number;
+  packetsS2T: number;
+  packetsT2S: number;
+  bytesS2T: number;
+  bytesT2S: number;
+  protocols: string[];
+  primaryProto: string;
+  ports?: number[];
+  sessionIds?: number[];
+  sessionCount: number;
+  anomalyCount: number;
+  anomalies?: string[];
+}
+
+export interface TopologyData {
+  totalPackets: number;
+  totalBytes: number;
+  totalNodes: number;
+  totalEdges: number;
+  truncated?: boolean;
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+  protocols: string[];
+}
+
+export type ActiveTab = 'packets' | 'sessions' | 'topology' | 'search' | 'analytics';
 
 export type SearchMode = 'text' | 'regex' | 'hex';
 

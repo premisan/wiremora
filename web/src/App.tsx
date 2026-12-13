@@ -11,6 +11,7 @@ import { ProtocolTree } from './components/ProtocolTree';
 import { SearchView } from './components/SearchView';
 import { SessionsView } from './components/SessionsView';
 import { TopBar } from './components/TopBar';
+import { TopologyView } from './components/TopologyView';
 import type {
   ActiveTab,
   AnalyticsData,
@@ -43,6 +44,7 @@ interface PersistedViewState {
   activeTab?: ActiveTab;
   selectedPacketId?: number | null;
   selectedSessionId?: number | null;
+  topologyFocusIp?: string | null;
   filterExpr?: string;
   protocolFilter?: string;
   anomalyOnly?: boolean;
@@ -57,7 +59,7 @@ interface PersistedViewState {
 }
 
 function isValidTab(v: unknown): v is ActiveTab {
-  return v === 'packets' || v === 'sessions' || v === 'search' || v === 'analytics';
+  return v === 'packets' || v === 'sessions' || v === 'topology' || v === 'search' || v === 'analytics';
 }
 
 function loadViewState(): PersistedViewState {
@@ -77,6 +79,12 @@ function loadViewState(): PersistedViewState {
         const pid = Number(hashId);
         if (Number.isInteger(pid) && pid > 0) {
           parsed.selectedPacketId = pid;
+        }
+      } else if (hashTab === 'topology' && hashId) {
+        try {
+          parsed.topologyFocusIp = decodeURIComponent(hashId);
+        } catch {
+          parsed.topologyFocusIp = hashId;
         }
       }
     }
@@ -136,11 +144,12 @@ export const App: React.FC = () => {
     searchedMode: initialView.searchedMode || 'text',
   }));
 
-  // Sessions & Analytics
+  // Sessions, Analytics & Topology
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(initialView.selectedSessionId ?? null);
   const [followSessionId, setFollowSessionId] = useState<number | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
+  const [topologyRefreshToken, setTopologyRefreshToken] = useState(0);
 
   // Native OS local file picker & direct-from-disk loading state
   const [pickingLocalFile, setPickingLocalFile] = useState(false);
@@ -403,6 +412,7 @@ export const App: React.FC = () => {
         setStatus(st);
         setSessions(sess);
         setAnalytics(ana);
+        setTopologyRefreshToken((n) => n + 1);
       } catch {
         // ignore transient errors
       }
@@ -502,6 +512,8 @@ export const App: React.FC = () => {
       }
       if (activeTab === 'sessions' && selectedSessionId) {
         document.title = `#S${selectedSessionId} — WireMora`;
+      } else if (activeTab === 'topology') {
+        document.title = `${t('nav.topology')} — WireMora`;
       } else {
         document.title = 'WireMora — Web Packet & Session Analyzer';
       }
@@ -523,6 +535,7 @@ export const App: React.FC = () => {
     searchState.scope,
     searchState.searchedQuery,
     searchState.searchedMode,
+    t,
   ]);
 
   // Initial load once on mount
@@ -1057,6 +1070,17 @@ export const App: React.FC = () => {
             onSelectSession={setSelectedSessionId}
             onJumpToPacket={(pid) => handleJumpToPacket(pid)}
             onFilterBySession={handleFilterBySession}
+            onOpenFollowStream={setFollowSessionId}
+          />
+        )}
+
+        {activeTab === 'topology' && (
+          <TopologyView
+            sessions={sessions}
+            refreshToken={topologyRefreshToken}
+            initialFocusIp={initialView.topologyFocusIp}
+            onApplyFilter={handleApplyFilterFromAnalytics}
+            onOpenSessionFlow={handleOpenSessionFlow}
             onOpenFollowStream={setFollowSessionId}
           />
         )}

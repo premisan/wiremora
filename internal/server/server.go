@@ -88,6 +88,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/sessions/{id}", s.handleSessionDetail)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
 	s.mux.HandleFunc("GET /api/analytics", s.handleAnalytics)
+	s.mux.HandleFunc("GET /api/topology", s.handleTopology)
 	s.mux.HandleFunc("GET /api/events", s.handleSSE)
 
 	// Embedded SPA handler
@@ -377,6 +378,23 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAnalytics(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.Analytics())
+}
+
+func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	anomaly := q.Get("anomaly") == "1" || q.Get("anomaly") == "true"
+	maxNodes, _ := strconv.Atoi(q.Get("maxNodes"))
+	data, err := s.store.Topology(store.TopologyQuery{
+		FilterExpr: q.Get("filter"),
+		Protocol:   q.Get("protocol"),
+		Anomaly:    anomaly,
+		MaxNodes:   maxNodes,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {

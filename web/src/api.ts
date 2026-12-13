@@ -8,6 +8,7 @@ import type {
   SearchHit,
   SessionDetail,
   SessionInfo,
+  TopologyData,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -137,6 +138,16 @@ export const api = {
   },
 
   getAnalytics: () => request<AnalyticsData>('/api/analytics'),
+
+  getTopology: (params?: { filter?: string; protocol?: string; anomaly?: boolean; maxNodes?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.filter) sp.set('filter', params.filter);
+    if (params?.protocol) sp.set('protocol', params.protocol);
+    if (params?.anomaly) sp.set('anomaly', '1');
+    if (params?.maxNodes) sp.set('maxNodes', String(params.maxNodes));
+    const q = sp.toString();
+    return request<TopologyData>(q ? `/api/topology?${q}` : '/api/topology');
+  },
 
   exportUrl: (filter?: string, session?: number | null, filename?: string, format: 'pcapng' | 'pcap' = 'pcapng') => {
     const sp = new URLSearchParams();

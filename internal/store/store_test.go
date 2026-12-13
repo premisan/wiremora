@@ -208,5 +208,102 @@ func TestLargeCaptureDiskBackingAndPaging(t *testing.T) {
 	}
 }
 
+func TestTopologyAggregationAndFiltering(t *testing.T) {
+	st := New(10000)
+	defer st.Close()
+
+	st.Clear("sample.pcap", "file")
+	for _, rp := range pcapio.GenerateTestPackets() {
+		if st.AddRawPacket(rp, false) == nil {
+			t.Fatal("AddRawPacket failed")
+		}
+	}
+
+	topo, err := st.Topology(TopologyQuery{})
+	if err != nil {
+		t.Fatalf("Topology failed: %v", err)
+	}
+	if topo.TotalPackets < 30 {
+		t.Fatalf("expected >= 30 topology packets, got %d", topo.TotalPackets)
+	}
+	if len(topo.Nodes) < 6 || len(topo.Edges) < 5 {
+		t.Fatalf("expected rich topology graph, got nodes=%d edges=%d", len(topo.Nodes), len(topo.Edges))
+	}
+
+	// Verify DNS / TLS / HTTP hostname enrichment and role detection
+	nodesByIP := make(map[string]TopologyNode, len(topo.Nodes))
+	for _, n := range topo.Nodes {
+		nodesByIP[n.IP] = n
+	}
+	apiNode, ok := nodesByIP["203.0.113.10"]
+	if !ok {
+		t.Fatalf("expected api server node 203.0.113.10 in topology")
+	}
+	hasAPIDomain := false
+	for _, h := range apiNode.Hostnames {
+		if h == "api.example.test" {
+			hasAPIDomain = true
+			break
+		}
+	}
+	if !hasAPIDomain {
+		t.Fatalf("expected hostname api.example.test resolved for 203.0.113.10, got %v", apiNode.Hostnames)
+	}
+
+	dnsNode, ok := nodesByIP["198.51.100.53"]
+	if !ok || dnsNode.Role != "dns" {
+		t.Fatalf("expected 198.51.100.53 to be detected as dns role, got %+v", dnsNode)
+	}
+
+	// Verify protocol filter & HTTP display filter presets
+	httpTopo, err := st.Topology(TopologyQuery{Protocol: "HTTP"})
+	if err != nil {
+		t.Fatalf("Topology HTTP filter failed: %v", err)
+	}
+	if len(httpTopo.Edges) == 0 || len(httpTopo.Nodes) >= len(topo.Nodes) {
+		t.Fatalf("expected filtered HTTP subset, got nodes=%d edges=%d", len(httpTopo.Nodes), len(httpTopo.Edges))
+	}
+
+	httpExprTopo, err := st.Topology(TopologyQuery{FilterExpr: "http"})
+	if err != nil {
+		t.Fatalf("Topology FilterExpr=http failed: %v", err)
+	}
+	if len(httpExprTopo.Edges) == 0 || len(httpExprTopo.Nodes) != len(httpTopo.Nodes) {
+		t.Fatalf("expected FilterExpr=http to match HTTP protocol nodes (%d vs %d)", len(httpExprTopo.Nodes), len(httpTopo.Nodes))
+	}
+
+	httpErrTopo, err := st.Topology(TopologyQuery{FilterExpr: "http && http.status >= 400"})
+	if err != nil {
+		t.Fatalf("Topology HTTP error preset failed: %v", err)
+	}
+	if len(httpErrTopo.Edges) == 0 {
+		t.Fatalf("expected HTTP 4xx/5xx error edges in sample capture")
+	}
+
+	// Verify anomaly-only filter
+	anomTopo, err := st.Topology(TopologyQuery{Anomaly: true})
+	if err != nil {
+		t.Fatalf("Topology anomaly filter failed: %v", err)
+	}
+	if len(anomTopo.Edges) == 0 {
+		t.Fatalf("expected anomalous edges in sample capture")
+	}
+	for _, e := range anomTopo.Edges {
+		if e.AnomalyCount == 0 {
+			t.Fatalf("expected every edge in anomaly-only topology to have anomalies, got %+v", e)
+		}
+	}
+
+	// Verify maxNodes truncation
+	capped, err := st.Topology(TopologyQuery{MaxNodes: 3})
+	if err != nil {
+		t.Fatalf("Topology maxNodes failed: %v", err)
+	}
+	if !capped.Truncated || len(capped.Nodes) != 3 || capped.TotalNodes != len(topo.Nodes) {
+		t.Fatalf("expected truncated=true with 3/%d nodes, got truncated=%v len=%d total=%d",
+			len(topo.Nodes), capped.Truncated, len(capped.Nodes), capped.TotalNodes)
+	}
+}
+
 func boolPtr(b bool) *bool    { return &b }
 func strPtr(s string) *string { return &s }

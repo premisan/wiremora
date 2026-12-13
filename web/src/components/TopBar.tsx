@@ -7,6 +7,7 @@ import {
   GitBranch,
   Layers,
   Moon,
+  Network,
   Play,
   Radio,
   RotateCcw,
@@ -252,6 +253,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             <GitBranch size={14} />
             {t('nav.sessions')}
             <span className="nav-count">{status?.sessionCount ?? 0}</span>
+          </button>
+          <button
+            className={`nav-tab ${activeTab === 'topology' ? 'active' : ''}`}
+            onClick={() => onTabChange('topology')}
+          >
+            <Network size={14} />
+            {t('nav.topology')}
           </button>
           <button
             className={`nav-tab ${activeTab === 'search' ? 'active' : ''}`}
