@@ -26,6 +26,27 @@ static void wrInitAppKit(void) {
 	@autoreleasepool {
 		NSApplication *app = [NSApplication sharedApplication];
 		[app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+		// Register standard Edit key equivalents so Cmd+C/V/X/A/Z work inside
+		// NSSavePanel / NSOpenPanel text fields even when launched as a CLI process.
+		NSMenu *mainMenu = [[NSMenu alloc] init];
+		NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
+		[mainMenu addItem:appMenuItem];
+
+		NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
+		NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+		[editMenu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+		NSMenuItem *redoItem = [editMenu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"z"];
+		[redoItem setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
+		[editMenu addItem:[NSMenuItem separatorItem]];
+		[editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+		[editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+		[editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+		[editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+		[editMenuItem setSubmenu:editMenu];
+		[mainMenu addItem:editMenuItem];
+		[app setMainMenu:mainMenu];
+
 		[app finishLaunching];
 	}
 }
