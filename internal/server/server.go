@@ -222,14 +222,15 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleExportSave(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Filter   string `json:"filter"`
-		Session  int    `json:"session"`
-		Protocol string `json:"protocol"`
-		Anomaly  bool   `json:"anomaly"`
-		Marked   bool   `json:"marked"`
-		Format   string `json:"format"`
-		Filename string `json:"filename"`
-		Path     string `json:"path"`
+		Filter       string `json:"filter"`
+		Session      int    `json:"session"`
+		Protocol     string `json:"protocol"`
+		Anomaly      bool   `json:"anomaly"`
+		Marked       bool   `json:"marked"`
+		Format       string `json:"format"`
+		Filename     string `json:"filename"`
+		Path         string `json:"path"`
+		UpdateSource bool   `json:"updateSource"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body: "+err.Error())
@@ -322,6 +323,10 @@ func (s *Server) handleExportSave(w http.ResponseWriter, r *http.Request) {
 	}
 	cleanupTmp = false
 
+	if req.UpdateSource && !s.store.Status().Live.Running {
+		s.store.SetSourceFile(resolved)
+	}
+
 	var writtenBytes int64
 	if statErr == nil {
 		writtenBytes = info.Size()
@@ -335,6 +340,7 @@ func (s *Server) handleExportSave(w http.ResponseWriter, r *http.Request) {
 		"format":    actualFmt,
 		"packets":   plan.Count(),
 		"bytes":     writtenBytes,
+		"status":    s.store.Status(),
 	})
 }
 

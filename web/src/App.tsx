@@ -872,16 +872,40 @@ export const App: React.FC = () => {
   );
 
   const handleExportPackets = useCallback(
-    async ({ filteredOnly, format }: { filteredOnly: boolean; format: 'pcapng' | 'pcap' }) => {
+    async ({
+      mode,
+      format = 'pcapng',
+    }: {
+      mode: 'save' | 'saveAs' | 'exportFiltered';
+      format?: 'pcapng' | 'pcap';
+    }) => {
       if (exporting) return;
+      const filteredOnly = mode === 'exportFiltered';
       const expectedCount = filteredOnly ? matchedCount : totalCount;
       if (expectedCount <= 0) {
         showToast(t('toast.exportEmpty'));
         return;
       }
 
-      const prefix = buildExportPrefix(status?.sourceName, filteredOnly && hasActiveFilter);
-      const filename = defaultSaveFilename(prefix, format);
+      const isLiveRunning = Boolean(status?.live.running);
+      const existingFilePath = !isLiveRunning && status?.sourceKind === 'file' ? status?.sourcePath || '' : '';
+      const inPlaceSave = mode === 'save' && Boolean(existingFilePath);
+
+      const effectiveFormat: 'pcapng' | 'pcap' = inPlaceSave
+        ? existingFilePath.toLowerCase().endsWith('.pcap')
+          ? 'pcap'
+          : 'pcapng'
+        : format;
+
+      const prefix = buildExportPrefix(
+        status?.sourceName,
+        status?.sourceKind,
+        filteredOnly && hasActiveFilter,
+      );
+      const filename = inPlaceSave
+        ? status?.sourceName || defaultSaveFilename(prefix, effectiveFormat)
+        : defaultSaveFilename(prefix, effectiveFormat);
+
       const baseQuery = filteredOnly
         ? {
             filter: filterExpr,
@@ -892,11 +916,22 @@ export const App: React.FC = () => {
           }
         : {};
 
+      const updateSource = !filteredOnly && !isLiveRunning;
+
       setExporting(true);
       try {
-        const res = await api.saveExportLocal({ ...baseQuery, filename, format });
+        const res = await api.saveExportLocal({
+          ...baseQuery,
+          filename,
+          format: effectiveFormat,
+          path: inPlaceSave ? existingFilePath : '',
+          updateSource,
+        });
         if (res.supported) {
           if (res.cancelled) return;
+          if (res.status) {
+            setStatus(res.status);
+          }
           const actualFmt = res.format === 'pcap' ? 'pcap' : 'pcapng';
           const exportedCount = typeof res.packets === 'number' ? res.packets : expectedCount;
           showToast(
@@ -910,7 +945,7 @@ export const App: React.FC = () => {
         }
 
         // Headless fallback: standard browser download (never triggers File System Access API warning)
-        const url = api.exportUrl({ ...baseQuery, filename, format });
+        const url = api.exportUrl({ ...baseQuery, filename, format: effectiveFormat });
         const a = document.createElement('a');
         a.href = url;
         a.download = filename;
@@ -921,7 +956,7 @@ export const App: React.FC = () => {
           t('toast.saved', {
             name: filename,
             count: expectedCount.toLocaleString(),
-            format: format === 'pcapng' ? t('toast.savedPcapng') : t('toast.savedPcap'),
+            format: effectiveFormat === 'pcapng' ? t('toast.savedPcapng') : t('toast.savedPcap'),
           }),
         );
       } catch (e) {
@@ -934,6 +969,9 @@ export const App: React.FC = () => {
       exporting,
       matchedCount,
       totalCount,
+      status?.live.running,
+      status?.sourceKind,
+      status?.sourcePath,
       status?.sourceName,
       hasActiveFilter,
       filterExpr,
@@ -945,6 +983,23 @@ export const App: React.FC = () => {
       t,
     ],
   );
+
+  // Cmd/Ctrl+S for Save, Shift+Cmd/Ctrl+S for Save As (.pcapng)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.key.toLowerCase() !== 's') return;
+      if (totalCount <= 0) return;
+      e.preventDefault();
+      if (e.shiftKey) {
+        handleExportPackets({ mode: 'saveAs', format: 'pcapng' });
+      } else {
+        handleExportPackets({ mode: 'save', format: 'pcapng' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [totalCount, handleExportPackets]);
 
   return (
     <div className="app-shell">

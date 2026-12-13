@@ -368,4 +368,46 @@ func TestServerEndpoints(t *testing.T) {
 	if savedCount != httpQueryRes.Matched {
 		t.Fatalf("expected %d packets in saved pcapng, got %d", httpQueryRes.Matched, savedCount)
 	}
+
+	// 11. Verify sourcePath tracking on open and in-place Save (overwrite existing file)
+	rec = doReq(h, http.MethodGet, "/api/status", nil)
+	var stBefore struct {
+		SourceName string `json:"sourceName"`
+		SourcePath string `json:"sourcePath"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &stBefore)
+	if stBefore.SourcePath != ngPath {
+		t.Fatalf("expected sourcePath=%q, got %q", ngPath, stBefore.SourcePath)
+	}
+
+	// Mark packet 3, then save in-place to ngPath with updateSource=true
+	rec = doReq(h, http.MethodPost, "/api/packets/3/mark", []byte(`{"marked":true,"note":"saved in place"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mark pkt 3 failed: %d", rec.Code)
+	}
+	inPlaceBody, _ := json.Marshal(map[string]any{
+		"format":       "pcapng",
+		"path":         stBefore.SourcePath,
+		"updateSource": true,
+	})
+	rec = doReq(h, http.MethodPost, "/api/export/save", inPlaceBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("in-place save failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Re-open ngPath and verify packet 3 marker was persisted into the original file
+	reopenNGBody, _ := json.Marshal(map[string]string{"path": ngPath})
+	rec = doReq(h, http.MethodPost, "/api/open", reopenNGBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-open ngPath failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(h, http.MethodGet, "/api/packets/3", nil)
+	var pkt3After struct {
+		Marked   bool   `json:"marked"`
+		MarkNote string `json:"markNote"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &pkt3After)
+	if !pkt3After.Marked || pkt3After.MarkNote != "saved in place" {
+		t.Fatalf("expected pkt 3 marker persisted after in-place save, got %+v", pkt3After)
+	}
 }

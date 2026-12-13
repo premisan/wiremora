@@ -208,6 +208,7 @@ export interface SearchHit {
 export interface EngineStatus {
   sourceName: string;
   sourceKind: 'empty' | 'file' | 'live' | 'stdin' | string;
+  sourcePath?: string;
   packetCount: number;
   sessionCount: number;
   markedCount: number;

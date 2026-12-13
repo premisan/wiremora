@@ -81,6 +81,7 @@ type Store struct {
 	tracker     *session.Tracker
 	sourceName  string
 	sourceKind  string // "empty", "file", "live", "stdin"
+	sourcePath  string
 	linkType    uint32
 	totalBytes  int64
 	maxPackets  int // <= 0 means unlimited
@@ -175,6 +176,7 @@ func (s *Store) broadcast(ev Event) {
 type StatusSnapshot struct {
 	SourceName   string               `json:"sourceName"`
 	SourceKind   string               `json:"sourceKind"`
+	SourcePath   string               `json:"sourcePath,omitempty"`
 	PacketCount  int                  `json:"packetCount"`
 	SessionCount int                  `json:"sessionCount"`
 	MarkedCount  int                  `json:"markedCount"`
@@ -198,6 +200,7 @@ func (s *Store) Status() StatusSnapshot {
 	return StatusSnapshot{
 		SourceName:   s.sourceName,
 		SourceKind:   s.sourceKind,
+		SourcePath:   s.sourcePath,
 		PacketCount:  len(s.packets),
 		SessionCount: len(s.tracker.Sessions()),
 		MarkedCount:  len(markedIDs),
@@ -223,6 +226,7 @@ func (s *Store) Clear(sourceName, sourceKind string) {
 	s.truncated = false
 	s.sourceName = sourceName
 	s.sourceKind = sourceKind
+	s.sourcePath = ""
 	s.mu.Unlock()
 
 	s.batchMu.Lock()
@@ -290,7 +294,11 @@ func (s *Store) AddRawPacket(raw *pcapio.RawPacket, streamNotify bool) *dissect.
 
 // LoadPCAPFile opens a local PCAP/PCAPNG file directly from disk using a 256KB read buffer.
 func (s *Store) LoadPCAPFile(filePath string) (int, error) {
-	f, err := os.Open(filePath)
+	absPath, absErr := filepath.Abs(filePath)
+	if absErr != nil {
+		absPath = filePath
+	}
+	f, err := os.Open(absPath)
 	if err != nil {
 		return 0, err
 	}
@@ -300,10 +308,29 @@ func (s *Store) LoadPCAPFile(filePath string) (int, error) {
 		return 0, err
 	}
 	if info.IsDir() {
-		return 0, fmt.Errorf("%s is a directory", filePath)
+		return 0, fmt.Errorf("%s is a directory", absPath)
 	}
 	br := bufio.NewReaderSize(f, 256*1024)
-	return s.LoadPCAPStream(br, filepath.Base(filePath))
+	count, err := s.LoadPCAPStream(br, filepath.Base(absPath))
+	if err != nil {
+		return count, err
+	}
+	s.SetSourceFile(absPath)
+	return count, nil
+}
+
+// SetSourceFile associates the store with a local capture file path (for in-place Save).
+func (s *Store) SetSourceFile(filePath string) {
+	absPath, err := filepath.Abs(filePath)
+	if err != nil {
+		absPath = filePath
+	}
+	s.mu.Lock()
+	s.sourcePath = absPath
+	s.sourceName = filepath.Base(absPath)
+	s.sourceKind = "file"
+	s.mu.Unlock()
+	s.broadcast(Event{Type: EventStatus, Payload: s.Status()})
 }
 
 // LoadPCAPStream streams packets from a PCAP/PCAPNG io.Reader into disk-backed storage.
@@ -342,6 +369,7 @@ func (s *Store) StartLive(iface, bpf string, reset bool) error {
 		s.mu.Lock()
 		s.sourceName = "Live: " + iface
 		s.sourceKind = "live"
+		s.sourcePath = ""
 		s.mu.Unlock()
 	}
 	err := s.live.Start(iface, bpf,

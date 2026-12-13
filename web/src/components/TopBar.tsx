@@ -35,7 +35,7 @@ interface TopBarProps {
   onOpenLocalFile: () => void;
   pickingLocalFile?: boolean;
   onNotify: (msg: string) => void;
-  onExportPackets: (opts: { filteredOnly: boolean; format: 'pcapng' | 'pcap' }) => void;
+  onExportPackets: (opts: { mode: 'save' | 'saveAs' | 'exportFiltered'; format?: 'pcapng' | 'pcap' }) => void;
   exporting?: boolean;
   hasActiveFilter: boolean;
   matchedCount: number;
@@ -156,8 +156,10 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const isLive = Boolean(status?.live.running);
   const isFileLoaded = !isLive && status?.sourceKind === 'file';
+  const hasExistingFile = isFileLoaded && Boolean(status?.sourcePath);
   const hasPackets = (status?.packetCount ?? 0) > 0;
   const canClearCapture = isLive || (!isFileLoaded && hasPackets);
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
 
   const handleCloseFile = async () => {
     setOpenMenu(null);
@@ -178,9 +180,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     onRefresh();
   };
 
-  const handleExport = (filteredOnly: boolean, format: 'pcapng' | 'pcap') => {
+  const handleExport = (mode: 'save' | 'saveAs' | 'exportFiltered', format: 'pcapng' | 'pcap' = 'pcapng') => {
     setOpenMenu(null);
-    onExportPackets({ filteredOnly, format });
+    onExportPackets({ mode, format });
   };
 
   const captureClearTitle = isLive ? t('topbar.clearBufferTitle') : t('topbar.clearCaptureTitle');
@@ -246,8 +248,62 @@ export const TopBar: React.FC<TopBarProps> = ({
                     type="button"
                     role="menuitem"
                     className="menubar-item"
+                    disabled={!hasPackets || exporting}
+                    onClick={() => handleExport('save', 'pcapng')}
+                  >
+                    <Save size={14} className="menubar-item-icon" />
+                    <span className="menubar-item-main">
+                      <span className="menubar-item-head">
+                        <span className="menubar-item-label">{t('menu.save')}</span>
+                        <span className="menubar-item-meta mono">{isMac ? '⌘S' : 'Ctrl+S'}</span>
+                      </span>
+                      <span className="menubar-item-sub">
+                        {hasExistingFile
+                          ? t('menu.saveOverwriteSub', { name: status?.sourceName || '' })
+                          : t('menu.saveNewSub')}
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menubar-item"
+                    disabled={!hasPackets || exporting}
+                    onClick={() => handleExport('saveAs', 'pcapng')}
+                  >
+                    <Save size={14} className="menubar-item-icon" />
+                    <span className="menubar-item-main">
+                      <span className="menubar-item-head">
+                        <span className="menubar-item-label">{t('menu.saveAsPcapng')}</span>
+                        <span className="menubar-item-meta mono">{isMac ? '⇧⌘S' : 'Ctrl+Shift+S'}</span>
+                      </span>
+                      <span className="menubar-item-sub">{t('menu.saveAsPcapngSub')}</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menubar-item"
+                    disabled={!hasPackets || exporting}
+                    onClick={() => handleExport('saveAs', 'pcap')}
+                  >
+                    <Save size={14} className="menubar-item-icon" />
+                    <span className="menubar-item-main">
+                      <span className="menubar-item-label">{t('menu.saveAsPcap')}</span>
+                      <span className="menubar-item-sub">{t('menu.saveAsPcapSub')}</span>
+                    </span>
+                  </button>
+
+                  <div className="menubar-sep" role="separator" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menubar-item"
                     disabled={matchedCount <= 0 || exporting}
-                    onClick={() => handleExport(true, 'pcapng')}
+                    onClick={() => handleExport('exportFiltered', 'pcapng')}
                   >
                     <Download size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">
@@ -260,36 +316,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                         )}
                       </span>
                       <span className="menubar-item-sub">{t('menu.exportFilteredPcapngSub')}</span>
-                    </span>
-                  </button>
-
-                  <div className="menubar-sep" role="separator" />
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menubar-item"
-                    disabled={!hasPackets || exporting}
-                    onClick={() => handleExport(false, 'pcapng')}
-                  >
-                    <Save size={14} className="menubar-item-icon" />
-                    <span className="menubar-item-main">
-                      <span className="menubar-item-label">{t('menu.savePcapng')}</span>
-                      <span className="menubar-item-sub">{t('menu.savePcapngSub')}</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menubar-item"
-                    disabled={!hasPackets || exporting}
-                    onClick={() => handleExport(false, 'pcap')}
-                  >
-                    <Save size={14} className="menubar-item-icon" />
-                    <span className="menubar-item-main">
-                      <span className="menubar-item-label">{t('menu.savePcap')}</span>
-                      <span className="menubar-item-sub">{t('menu.savePcapSub')}</span>
                     </span>
                   </button>
 

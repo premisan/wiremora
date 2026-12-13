@@ -28,6 +28,8 @@ export interface ExportParams {
   marked?: boolean;
   filename?: string;
   format?: 'pcapng' | 'pcap';
+  path?: string;
+  updateSource?: boolean;
 }
 
 export const api = {
@@ -182,6 +184,7 @@ export const api = {
       format?: 'pcapng' | 'pcap';
       packets?: number;
       bytes?: number;
+      status?: EngineStatus;
     }>('/api/export/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -193,20 +196,42 @@ export const api = {
         marked: Boolean(params.marked),
         filename: params.filename || '',
         format: params.format ?? 'pcapng',
+        path: params.path || '',
+        updateSource: Boolean(params.updateSource),
       }),
     }),
 };
 
-export function buildExportPrefix(sourceName?: string, filteredOnly = false): string {
-  let base = (sourceName || '').trim();
-  if (!base || base.toLowerCase() === 'empty') {
-    base = 'wiremora';
-  } else {
-    base = base.replace(/^live:\s*/i, 'live-');
-    base = base.replace(/\.(pcapng|pcap|cap)$/i, '');
-    base = base.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
-    if (!base) base = 'wiremora';
+export function buildExportPrefix(
+  sourceName?: string,
+  sourceKind?: string,
+  filteredOnly = false,
+): string {
+  const raw = (sourceName || '').trim();
+  let base = 'wiremora';
+
+  if (sourceKind === 'live' || /^live:\s*/i.test(raw)) {
+    const iface = raw
+      .replace(/^live:\s*/i, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    base = iface ? `wiremora-live-${iface}` : 'wiremora-live';
+  } else if (sourceKind === 'stdin' || raw.toLowerCase() === 'stdin stream') {
+    base = 'wiremora-stdin';
+  } else if (raw && raw.toLowerCase() !== 'empty') {
+    let stem = raw.replace(/\.(pcapng|pcap|cap)$/i, '');
+    // Strip trailing auto-generated timestamp(s) and -filtered suffixes so re-saving
+    // an already-saved file never stacks timestamps onto the filename.
+    let prev = '';
+    while (stem !== prev) {
+      prev = stem;
+      stem = stem.replace(/-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/, '');
+      stem = stem.replace(/-filtered$/i, '');
+    }
+    stem = stem.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '');
+    base = stem || 'wiremora';
   }
+
   return filteredOnly ? `${base}-filtered` : base;
 }
 
