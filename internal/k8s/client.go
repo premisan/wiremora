@@ -219,6 +219,16 @@ func NewClientContext(kubeconfigPath, contextOverride, namespaceOverride string)
 	// individual discovery calls enforce their own per-request context deadlines.
 	restConfig.Timeout = 0
 
+	// Prevent kubeconfig exec credential plugins (e.g. aws, gke-gcloud-auth-plugin, kubelogin)
+	// from attaching to Wiremora's terminal stdin, which can hijack TTY state or block Ctrl+C.
+	if restConfig.ExecProvider != nil {
+		restConfig.ExecProvider.StdinUnavailable = true
+		restConfig.ExecProvider.StdinUnavailableMessage = "wiremora runs without interactive terminal stdin"
+		if restConfig.ExecProvider.InteractiveMode == "" || restConfig.ExecProvider.InteractiveMode == clientcmdapi.IfAvailableExecInteractiveMode {
+			restConfig.ExecProvider.InteractiveMode = clientcmdapi.NeverExecInteractiveMode
+		}
+	}
+
 	namespace := strings.TrimSpace(namespaceOverride)
 	if namespace == "" {
 		if ctxObj := rawCfg.Contexts[resolvedCtx]; ctxObj != nil && strings.TrimSpace(ctxObj.Namespace) != "" {

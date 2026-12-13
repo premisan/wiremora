@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	version     = "0.1.0"
+	version     = "0.1.1"
 	defaultPort = 19488
 )
 
@@ -125,10 +125,14 @@ Flags:
 		log.Fatalf("failed to listen on %s: %v", addr, err)
 	}
 
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	defer baseCancel()
+
 	url := fmt.Sprintf("http://%s", ln.Addr().String())
 	httpServer := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 	}
 
 	log.Printf("Wiremora v%s listening at %s", version, url)
@@ -145,13 +149,25 @@ Flags:
 		}()
 	}
 
-	// Graceful shutdown on SIGINT / SIGTERM while servicing native OS file picker on thread 0
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	// Graceful shutdown on SIGINT / SIGTERM while servicing native OS file picker on thread 0.
+	// A second Ctrl+C (or exceeding the shutdown watchdog) forces immediate termination.
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGINT, syscall.SIGTERM)
 	stopCh := make(chan struct{})
 	go func() {
 		<-sigCh
 		close(stopCh)
+		baseCancel()
+
+		// Force exit on a second interrupt or if graceful cleanup hangs.
+		select {
+		case <-sigCh:
+			log.Printf("Forced shutdown requested.")
+			os.Exit(130)
+		case <-time.After(4 * time.Second):
+			log.Printf("Graceful shutdown timed out; forcing exit.")
+			os.Exit(1)
+		}
 	}()
 
 	go func() {
@@ -162,10 +178,13 @@ Flags:
 
 	nativepicker.RunMainLoop(stopCh)
 	log.Printf("Shutting down Wiremora...")
+	baseCancel()
 	st.StopLive()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = httpServer.Shutdown(ctx)
+	if err := httpServer.Shutdown(ctx); err != nil {
+		_ = httpServer.Close()
+	}
 }
 
 func streamStdin(st *store.Store) {
