@@ -31,7 +31,7 @@ func TestServerEndpoints(t *testing.T) {
 
 	// 0. Embedded Web UI index.html served cleanly
 	rec := doReq(h, http.MethodGet, "/", nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "WireMora") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Wiremora") {
 		t.Fatalf("GET / failed to serve embedded UI: status=%d", rec.Code)
 	}
 

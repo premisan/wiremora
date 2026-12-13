@@ -58,7 +58,7 @@ func main() {
 	flag.BoolVar(&showVer, "version", false, "Print version and exit")
 
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, `WireMora v%s — Web-based Real-time Packet & Session Analyzer
+		fmt.Fprintf(os.Stderr, `Wiremora v%s — Web-based Real-time Packet & Session Analyzer
 
 Usage:
   wiremora [flags] [capture.pcap | -]
@@ -128,7 +128,7 @@ Flags:
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	log.Printf("WireMora v%s listening at %s", version, url)
+	log.Printf("Wiremora v%s listening at %s", version, url)
 	if st.Status().TShark.Available {
 		log.Printf("Hybrid engine: built-in fast dissector + %s", st.Status().TShark.Version)
 	} else {
@@ -158,7 +158,7 @@ Flags:
 	}()
 
 	nativepicker.RunMainLoop(stopCh)
-	log.Printf("Shutting down WireMora...")
+	log.Printf("Shutting down Wiremora...")
 	st.StopLive()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

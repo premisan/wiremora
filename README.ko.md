@@ -1,4 +1,4 @@
-# WireMora
+# Wiremora
 
 [English](README.md) | **한국어**
 

@@ -19,7 +19,7 @@ import (
 	"github.com/premisan/wiremora/internal/store"
 )
 
-// Server exposes the WireMora HTTP/SSE API and serves the embedded React web UI.
+// Server exposes the Wiremora HTTP/SSE API and serves the embedded React web UI.
 type Server struct {
 	store *store.Store
 	uiFS  fs.FS

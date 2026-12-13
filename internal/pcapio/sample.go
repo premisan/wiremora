@@ -66,7 +66,7 @@ func GenerateTestPackets() []*RawPacket {
 	sSeq++
 	emit(advance(2), buildTCPFrame(clientMAC, gwMAC, clientIP, authIP, 51402, 8080, cSeq, sSeq, tcpACK, nil))
 
-	req1 := []byte("POST /api/v1/auth/login HTTP/1.1\r\nHost: auth.example.test:8080\r\nContent-Type: application/json\r\nUser-Agent: WireMora-Test/1.0\r\nContent-Length: 56\r\n\r\n{\"username\":\"user@example.test\",\"scope\":\"read:packets\"}")
+	req1 := []byte("POST /api/v1/auth/login HTTP/1.1\r\nHost: auth.example.test:8080\r\nContent-Type: application/json\r\nUser-Agent: Wiremora-Test/1.0\r\nContent-Length: 56\r\n\r\n{\"username\":\"user@example.test\",\"scope\":\"read:packets\"}")
 	emit(advance(8), buildTCPFrame(clientMAC, gwMAC, clientIP, authIP, 51402, 8080, cSeq, sSeq, tcpPSH|tcpACK, req1))
 	cSeq += uint32(len(req1))
 	emit(advance(3), buildTCPFrame(gwMAC, clientMAC, authIP, clientIP, 8080, 51402, sSeq, cSeq, tcpACK, nil))

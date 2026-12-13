@@ -512,11 +512,11 @@ export const App: React.FC = () => {
         window.history.replaceState(null, '', targetHash);
       }
       if (activeTab === 'sessions' && selectedSessionId) {
-        document.title = `#S${selectedSessionId} — WireMora`;
+        document.title = `#S${selectedSessionId} — Wiremora`;
       } else if (activeTab === 'topology') {
-        document.title = `${t('nav.topology')} — WireMora`;
+        document.title = `${t('nav.topology')} — Wiremora`;
       } else {
-        document.title = 'WireMora — Web Packet & Session Analyzer';
+        document.title = 'Wiremora — Web Packet & Session Analyzer';
       }
     } catch {
       // ignore

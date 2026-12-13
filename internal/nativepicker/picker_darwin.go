@@ -30,7 +30,7 @@ static void wrSetupMainMenu(NSApplication *app) {
 		// AppKit requires the first menu item (Application menu) to have a submenu
 		// for key equivalents in subsequent menus (Edit) to be routed reliably.
 		NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
-		NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"WireMora"];
+		NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Wiremora"];
 		[appMenuItem setSubmenu:appMenu];
 		[mainMenu addItem:appMenuItem];
 
@@ -72,7 +72,7 @@ static void wrDrainEvents(void) {
 }
 
 static NSModalResponse wrRunPanelModal(NSSavePanel *panel) {
-	// Temporarily promote to Regular activation policy so macOS activates WireMora's
+	// Temporarily promote to Regular activation policy so macOS activates Wiremora's
 	// mainMenu (Edit: Cut/Copy/Paste/Select All/Undo/Redo) for the out-of-process
 	// NSSavePanel / NSOpenPanel without triggering NSBeep on Command shortcuts.
 	[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

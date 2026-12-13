@@ -201,10 +201,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand">
-            <div className="brand-logo" title="WireMora">
-              <img src="/icon.png" alt="WireMora" className="brand-logo-img" />
+            <div className="brand-logo" title="Wiremora">
+              <img src="/icon.png" alt="Wiremora" className="brand-logo-img" />
             </div>
-            <div className="brand-title">WireMora</div>
+            <div className="brand-title">Wiremora</div>
           </div>
 
           <div className="brand-divider" aria-hidden="true" />

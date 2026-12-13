@@ -506,7 +506,7 @@ func WritePCAPNGStream(w io.Writer, defaultLinkType uint32, count int, get func(
 	binary.LittleEndian.PutUint16(shbFixed[6:8], 0)
 	binary.LittleEndian.PutUint64(shbFixed[8:16], ^uint64(0))
 	shb.Write(shbFixed[:])
-	appendOpt(&shb, 4, []byte("WireMora"))
+	appendOpt(&shb, 4, []byte("Wiremora"))
 	appendOpt(&shb, 0, nil)
 	if err := writeBlock(ngBlockSHB, shb.Bytes()); err != nil {
 		return err
