@@ -452,26 +452,6 @@ export const LiveCaptureModal: React.FC<LiveCaptureModalProps> = ({
             </div>
           ) : (
             <div className="k8s-picker">
-              {/* Target Breadcrumb Path */}
-              <div className="k8s-breadcrumb mono">
-                <span className="k8s-crumb-label">{t('live.k8sPathLabel')}</span>
-                <span className={selectedContext ? 'k8s-crumb-val active' : 'k8s-crumb-val'}>
-                  {selectedContext || '—'}
-                </span>
-                <ChevronRight size={12} className="k8s-crumb-sep" />
-                <span className={selectedNamespace ? 'k8s-crumb-val active' : 'k8s-crumb-val'}>
-                  {selectedNamespace || '—'}
-                </span>
-                <ChevronRight size={12} className="k8s-crumb-sep" />
-                <span className={selectedPodName ? 'k8s-crumb-val active' : 'k8s-crumb-val'}>
-                  {selectedPodName || '—'}
-                </span>
-                <ChevronRight size={12} className="k8s-crumb-sep" />
-                <span className={selectedContainer ? 'k8s-crumb-val active' : 'k8s-crumb-val'}>
-                  {selectedContainer || '—'}
-                </span>
-              </div>
-
               {ctxLoading && !ctxResult ? (
                 <div className="k8s-empty-box">
                   <Loader2 size={15} className="spin" />
