@@ -411,3 +411,40 @@ func TestServerEndpoints(t *testing.T) {
 		t.Fatalf("expected pkt 3 marker persisted after in-place save, got %+v", pkt3After)
 	}
 }
+
+func TestK8sEndpointsValidation(t *testing.T) {
+	st := store.New(1000)
+	defer st.Close()
+	h := server.New(st, webui.FS()).Handler()
+
+	// GET /api/k8s/contexts should always return HTTP 200 with structured JSON
+	rec := doReq(h, http.MethodGet, "/api/k8s/contexts", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/k8s/contexts failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ctxRes struct {
+		Available bool `json:"available"`
+		Contexts  []any `json:"contexts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ctxRes); err != nil {
+		t.Fatalf("invalid contexts JSON: %v", err)
+	}
+
+	// GET /api/k8s/pods without namespace should return 400
+	rec = doReq(h, http.MethodGet, "/api/k8s/pods?context=dummy", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when namespace is missing, got %d", rec.Code)
+	}
+
+	// POST /api/capture/start with kind=k8s and missing k8s body should return 400
+	rec = doReq(h, http.MethodPost, "/api/capture/start", []byte(`{"kind":"k8s","reset":true}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when k8s options missing, got %d", rec.Code)
+	}
+
+	// POST /api/capture/start with kind=k8s and empty pod should return 400
+	rec = doReq(h, http.MethodPost, "/api/capture/start", []byte(`{"kind":"k8s","k8s":{"namespace":"default","pod":""}}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when pod is empty, got %d", rec.Code)
+	}
+}

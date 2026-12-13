@@ -7,9 +7,9 @@ import {
   GitBranch,
   Languages,
   Layers,
+  Loader2,
   Moon,
   Network,
-  Play,
   Radio,
   RotateCcw,
   Save,
@@ -17,11 +17,11 @@ import {
   Square,
   Sun,
   Trash2,
-  X,
 } from 'lucide-react';
 import { api, formatBytes } from '../api';
 import { useI18n } from '../i18n';
-import type { ActiveTab, EngineStatus, InterfaceInfo } from '../types';
+import type { ActiveTab, EngineStatus } from '../types';
+import { LiveCaptureModal } from './LiveCaptureModal';
 
 type MenuId = 'file' | 'capture' | 'view';
 const MENU_ORDER: MenuId[] = ['file', 'capture', 'view'];
@@ -66,37 +66,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   const menubarRef = useRef<HTMLDivElement>(null);
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const [showLiveModal, setShowLiveModal] = useState(false);
-  const [ifaces, setIfaces] = useState<InterfaceInfo[]>([]);
-  const [selectedIface, setSelectedIface] = useState('');
-  const [bpf, setBpf] = useState('');
-  const [resetBeforeLive, setResetBeforeLive] = useState(true);
-  const [liveErr, setLiveErr] = useState('');
-  const [busy, setBusy] = useState(false);
 
-  const openLiveModal = async () => {
+  const openLiveModal = () => {
     setOpenMenu(null);
-    setLiveErr('');
     setShowLiveModal(true);
-    try {
-      const list = await api.getInterfaces();
-      setIfaces(list);
-      const preferred =
-        list.find((i) => i.up && !i.loopback && (i.addresses?.length ?? 0) > 0) ||
-        list.find((i) => i.up) ||
-        list[0];
-      if (preferred && !selectedIface) {
-        setSelectedIface(preferred.name);
-      }
-    } catch (e) {
-      setLiveErr(e instanceof Error ? e.message : t('live.ifaceFetchError'));
-    }
   };
 
   useEffect(() => {
     if (liveModalSignal > 0) {
       openLiveModal();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveModalSignal]);
 
   useEffect(() => {
@@ -133,21 +112,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [openMenu]);
 
-  const handleStartLive = async () => {
-    if (!selectedIface) return;
-    setBusy(true);
-    setLiveErr('');
-    try {
-      await api.startCapture(selectedIface, bpf, resetBeforeLive);
-      setShowLiveModal(false);
-      onRefresh();
-    } catch (e) {
-      setLiveErr(e instanceof Error ? e.message : t('live.startError'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleStopLive = async () => {
     setOpenMenu(null);
     await api.stopCapture();
@@ -155,6 +119,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const isLive = Boolean(status?.live.running);
+  const isPreparing = isLive && status?.live.phase === 'preparing';
+  const isK8sLive = isLive && status?.live.kind === 'k8s';
+  const liveLabel = isK8sLive ? `K8s ${status?.live.interface || ''}`.trim() : status?.live.interface || '';
+  const liveTooltip = isPreparing
+    ? t('live.k8sPreparingTooltip', { msg: status?.live.message || t('live.k8sPreparing') })
+    : isK8sLive && status?.live.k8s
+      ? `${status.live.k8s.context || ''} · ${status.live.k8s.namespace}/${status.live.k8s.pod}${
+          status.live.k8s.container ? ` (${status.live.k8s.container})` : ''
+        }${status.live.k8s.debugContainer ? ` · ${status.live.k8s.debugContainer}` : ''} — ${t('topbar.stopCapture')}`
+      : t('topbar.stopCapture');
   const isFileLoaded = !isLive && status?.sourceKind === 'file';
   const hasExistingFile = isFileLoaded && Boolean(status?.sourcePath);
   const hasPackets = (status?.packetCount ?? 0) > 0;
@@ -517,13 +491,25 @@ export const TopBar: React.FC<TopBarProps> = ({
           {isLive && (
             <button
               type="button"
-              className="topbar-live-pill"
+              className={`topbar-live-pill ${isPreparing ? 'preparing' : ''}`}
               onClick={handleStopLive}
-              title={t('topbar.stopCapture')}
+              title={liveTooltip}
             >
-              <span className="live-dot" />
-              <span>LIVE {status?.live.interface}</span>
-              <Square size={10} fill="currentColor" />
+              {isPreparing ? (
+                <>
+                  <Loader2 size={11} className="spin" />
+                  <span className="topbar-live-text">
+                    {status?.live.message || t('live.k8sPreparing')}
+                  </span>
+                  <Square size={9} fill="currentColor" />
+                </>
+              ) : (
+                <>
+                  <span className="live-dot" />
+                  <span className="topbar-live-text">LIVE {liveLabel}</span>
+                  <Square size={10} fill="currentColor" />
+                </>
+              )}
             </button>
           )}
           {status?.truncated && (
@@ -540,117 +526,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </header>
 
-      {showLiveModal && (
-        <div className="modal-backdrop" onClick={() => setShowLiveModal(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Radio size={16} color="var(--accent)" />
-                {t('live.modalTitle')}
-              </div>
-              <button className="btn btn-xs" onClick={() => setShowLiveModal(false)}>
-                <X size={14} />
-              </button>
-            </div>
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>{t('live.selectIface')}</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 210, overflowY: 'auto' }}>
-                  {ifaces.map((ifc) => (
-                    <label
-                      key={ifc.name}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '8px 10px',
-                        borderRadius: 7,
-                        cursor: 'pointer',
-                        border: `1px solid ${selectedIface === ifc.name ? 'var(--accent)' : 'var(--border)'}`,
-                        background: selectedIface === ifc.name ? 'var(--accent-dim)' : 'var(--bg-0)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <input
-                          type="radio"
-                          name="iface"
-                          checked={selectedIface === ifc.name}
-                          onChange={() => setSelectedIface(ifc.name)}
-                        />
-                        <span className="mono" style={{ fontWeight: 600 }}>
-                          {ifc.name}
-                        </span>
-                        {ifc.up && <span className="badge badge-emerald">UP</span>}
-                        {ifc.loopback && <span className="badge badge-slate">LOOPBACK</span>}
-                      </div>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                        {(ifc.addresses || []).slice(0, 2).join(', ') || t('live.noIp')}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>{t('live.bpfLabel')}</div>
-                <input
-                  className="filter-input"
-                  style={{
-                    width: '100%',
-                    background: 'var(--bg-0)',
-                    border: '1px solid var(--border)',
-                    borderRadius: 7,
-                    padding: '7px 10px',
-                  }}
-                  value={bpf}
-                  onChange={(e) => setBpf(e.target.value)}
-                  placeholder={t('live.bpfPlaceholder')}
-                />
-                <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                  {['tcp port 80 or tcp port 443', 'udp port 53', 'icmp', 'not port 22'].map((preset) => (
-                    <button key={preset} className="chip" onClick={() => setBpf(preset)}>
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-1)' }}>
-                <input
-                  type="checkbox"
-                  checked={resetBeforeLive}
-                  onChange={(e) => setResetBeforeLive(e.target.checked)}
-                />
-                {t('live.resetBeforeStart')}
-              </label>
-
-              {status?.live.lastError && !liveErr && (
-                <div style={{ fontSize: 12, color: 'var(--rose)', background: 'rgba(244,63,94,0.1)', padding: 10, borderRadius: 6 }}>
-                  {t('live.lastError', { err: status.live.lastError })}
-                </div>
-              )}
-              {liveErr && (
-                <div style={{ fontSize: 12, color: 'var(--rose)', background: 'rgba(244,63,94,0.1)', padding: 10, borderRadius: 6 }}>
-                  {liveErr}
-                  <div style={{ color: 'var(--text-2)', marginTop: 4 }}>
-                    {t('live.permissionHint', { iface: selectedIface || 'en0' })}
-                  </div>
-                </div>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-                <button className="btn" onClick={() => setShowLiveModal(false)}>
-                  {t('live.cancel')}
-                </button>
-                <button className="btn btn-primary" disabled={!selectedIface || busy} onClick={handleStartLive}>
-                  <Play size={13} fill="currentColor" />
-                  {t('live.start')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <LiveCaptureModal
+        open={showLiveModal}
+        status={status}
+        onClose={() => setShowLiveModal(false)}
+        onStarted={onRefresh}
+      />
     </>
   );
 };

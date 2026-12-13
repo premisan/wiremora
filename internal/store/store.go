@@ -15,6 +15,7 @@ import (
 	"github.com/premisan/wiremora/internal/capture"
 	"github.com/premisan/wiremora/internal/dissect"
 	"github.com/premisan/wiremora/internal/filter"
+	"github.com/premisan/wiremora/internal/k8s"
 	"github.com/premisan/wiremora/internal/pcapio"
 	"github.com/premisan/wiremora/internal/search"
 	"github.com/premisan/wiremora/internal/session"
@@ -375,6 +376,55 @@ func (s *Store) StartLive(iface, bpf string, reset bool) error {
 	err := s.live.Start(iface, bpf,
 		func(raw *pcapio.RawPacket) {
 			s.AddRawPacket(raw, true)
+		},
+		func(_ error) {
+			s.broadcast(Event{Type: EventStatus, Payload: s.Status()})
+		},
+	)
+	if err != nil {
+		return err
+	}
+	s.broadcast(Event{Type: EventStatus, Payload: s.Status()})
+	return nil
+}
+
+// StartLiveK8s begins streaming live packets from a Kubernetes pod via an ephemeral debug container.
+func (s *Store) StartLiveK8s(opts k8s.CaptureOptions, reset bool) error {
+	norm, err := opts.Normalized()
+	if err != nil {
+		return err
+	}
+	if cur := s.live.Status(); cur.Running {
+		return fmt.Errorf("live capture already running on %s", cur.Interface)
+	}
+	cc, err := k8s.NewClientContext(norm.Kubeconfig, norm.Context, norm.Namespace)
+	if err != nil {
+		return err
+	}
+
+	sourceName := fmt.Sprintf("K8s: %s/%s", cc.Namespace, norm.Pod)
+	if norm.Container != "" {
+		sourceName = fmt.Sprintf("K8s: %s/%s (%s)", cc.Namespace, norm.Pod, norm.Container)
+	}
+
+	if reset {
+		s.Clear(sourceName, "k8s")
+	} else {
+		s.mu.Lock()
+		s.sourceName = sourceName
+		s.sourceKind = "k8s"
+		s.sourcePath = ""
+		s.mu.Unlock()
+	}
+
+	err = s.live.StartK8s(
+		cc,
+		norm,
+		func(raw *pcapio.RawPacket) {
+			s.AddRawPacket(raw, true)
+		},
+		func() {
+			s.broadcast(Event{Type: EventStatus, Payload: s.Status()})
 		},
 		func(_ error) {
 			s.broadcast(Event{Type: EventStatus, Payload: s.Status()})

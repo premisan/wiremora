@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/premisan/wiremora/internal/capture"
+	"github.com/premisan/wiremora/internal/k8s"
 	"github.com/premisan/wiremora/internal/search"
 	"github.com/premisan/wiremora/internal/store"
 )
@@ -75,6 +76,9 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("GET /api/interfaces", s.handleInterfaces)
+	s.mux.HandleFunc("GET /api/k8s/contexts", s.handleK8sContexts)
+	s.mux.HandleFunc("GET /api/k8s/namespaces", s.handleK8sNamespaces)
+	s.mux.HandleFunc("GET /api/k8s/pods", s.handleK8sPods)
 	s.mux.HandleFunc("POST /api/capture/start", s.handleCaptureStart)
 	s.mux.HandleFunc("POST /api/capture/stop", s.handleCaptureStop)
 	s.mux.HandleFunc("POST /api/clear", s.handleClear)
@@ -112,14 +116,62 @@ func (s *Server) handleInterfaces(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"interfaces": list})
 }
 
+func (s *Server) handleK8sContexts(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, k8s.ListContexts(""))
+}
+
+func (s *Server) handleK8sNamespaces(w http.ResponseWriter, r *http.Request) {
+	ctxName := strings.TrimSpace(r.URL.Query().Get("context"))
+	res := k8s.ListNamespaces(r.Context(), "", ctxName)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleK8sPods(w http.ResponseWriter, r *http.Request) {
+	ctxName := strings.TrimSpace(r.URL.Query().Get("context"))
+	ns := strings.TrimSpace(r.URL.Query().Get("namespace"))
+	if ns == "" {
+		writeErr(w, http.StatusBadRequest, "namespace query parameter is required")
+		return
+	}
+	pods, err := k8s.ListPods(r.Context(), "", ctxName, ns)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"context":   ctxName,
+		"namespace": ns,
+		"pods":      pods,
+	})
+}
+
 func (s *Server) handleCaptureStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Interface string `json:"interface"`
-		BPF       string `json:"bpf"`
-		Reset     bool   `json:"reset"`
+		Kind      string              `json:"kind"`
+		Interface string              `json:"interface"`
+		BPF       string              `json:"bpf"`
+		Reset     bool                `json:"reset"`
+		K8s       *k8s.CaptureOptions `json:"k8s,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if kind == "k8s" || req.K8s != nil {
+		if req.K8s == nil {
+			writeErr(w, http.StatusBadRequest, "k8s capture options are required")
+			return
+		}
+		opts := *req.K8s
+		if strings.TrimSpace(opts.BPF) == "" {
+			opts.BPF = req.BPF
+		}
+		if err := s.store.StartLiveK8s(opts, req.Reset); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.store.Status())
 		return
 	}
 	if err := s.store.StartLive(req.Interface, req.BPF, req.Reset); err != nil {

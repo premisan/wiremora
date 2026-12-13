@@ -2,6 +2,10 @@ import type {
   AnalyticsData,
   EngineStatus,
   InterfaceInfo,
+  K8sCaptureOptions,
+  K8sContextsResult,
+  K8sNamespacesResult,
+  K8sPodInfo,
   Layer,
   PacketDetail,
   PacketSummary,
@@ -38,11 +42,36 @@ export const api = {
   getInterfaces: () =>
     request<{ interfaces: InterfaceInfo[] }>('/api/interfaces').then((r) => r.interfaces || []),
 
+  getK8sContexts: () => request<K8sContextsResult>('/api/k8s/contexts'),
+
+  getK8sNamespaces: (context: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams();
+    if (context) sp.set('context', context);
+    const q = sp.toString();
+    return request<K8sNamespacesResult>(q ? `/api/k8s/namespaces?${q}` : '/api/k8s/namespaces', { signal });
+  },
+
+  getK8sPods: (context: string, namespace: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ namespace });
+    if (context) sp.set('context', context);
+    return request<{ context: string; namespace: string; pods: K8sPodInfo[] }>(
+      `/api/k8s/pods?${sp.toString()}`,
+      { signal },
+    ).then((r) => r.pods || []);
+  },
+
   startCapture: (iface: string, bpf: string, reset: boolean) =>
     request<EngineStatus>('/api/capture/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ interface: iface, bpf, reset }),
+      body: JSON.stringify({ kind: 'local', interface: iface, bpf, reset }),
+    }),
+
+  startK8sCapture: (k8s: K8sCaptureOptions, bpf: string, reset: boolean) =>
+    request<EngineStatus>('/api/capture/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'k8s', bpf, reset, k8s }),
     }),
 
   stopCapture: () =>
@@ -210,7 +239,13 @@ export function buildExportPrefix(
   const raw = (sourceName || '').trim();
   let base = 'wiremora';
 
-  if (sourceKind === 'live' || /^live:\s*/i.test(raw)) {
+  if (sourceKind === 'k8s' || /^k8s:\s*/i.test(raw)) {
+    const target = raw
+      .replace(/^k8s:\s*/i, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    base = target ? `wiremora-k8s-${target}` : 'wiremora-k8s';
+  } else if (sourceKind === 'live' || /^live:\s*/i.test(raw)) {
     const iface = raw
       .replace(/^live:\s*/i, '')
       .replace(/[^a-zA-Z0-9._-]+/g, '_')

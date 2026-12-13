@@ -205,9 +205,76 @@ export interface SearchHit {
   spans?: SearchSpan[];
 }
 
+export interface K8sTargetStatus {
+  context?: string;
+  namespace?: string;
+  pod?: string;
+  container?: string;
+  interface?: string;
+  debugContainer?: string;
+}
+
+export interface K8sContextInfo {
+  name: string;
+  cluster: string;
+  user?: string;
+  namespace: string;
+  server?: string;
+  current: boolean;
+}
+
+export interface K8sContextsResult {
+  available: boolean;
+  currentContext?: string;
+  kubeconfig?: string;
+  contexts: K8sContextInfo[];
+  error?: string;
+}
+
+export interface K8sNamespaceInfo {
+  name: string;
+  status?: string;
+}
+
+export interface K8sNamespacesResult {
+  context: string;
+  defaultNamespace: string;
+  namespaces: K8sNamespaceInfo[];
+  forbidden?: boolean;
+  error?: string;
+}
+
+export interface K8sContainerInfo {
+  name: string;
+  image?: string;
+  ready: boolean;
+  state?: string;
+}
+
+export interface K8sPodInfo {
+  name: string;
+  namespace: string;
+  phase: string;
+  ready: string;
+  podIp?: string;
+  nodeName?: string;
+  containers: K8sContainerInfo[];
+  hasDebugContainer?: boolean;
+}
+
+export interface K8sCaptureOptions {
+  context?: string;
+  namespace: string;
+  pod: string;
+  container?: string;
+  interface?: string;
+  debugImage?: string;
+  privileged?: boolean;
+}
+
 export interface EngineStatus {
   sourceName: string;
-  sourceKind: 'empty' | 'file' | 'live' | 'stdin' | string;
+  sourceKind: 'empty' | 'file' | 'live' | 'k8s' | 'stdin' | string;
   sourcePath?: string;
   packetCount: number;
   sessionCount: number;
@@ -218,10 +285,14 @@ export interface EngineStatus {
   truncated?: boolean;
   live: {
     running: boolean;
+    kind?: 'local' | 'k8s' | string;
+    phase?: 'preparing' | 'capturing' | string;
+    message?: string;
     interface?: string;
     bpf?: string;
     backend?: string;
     lastError?: string;
+    k8s?: K8sTargetStatus;
   };
   tshark: {
     available: boolean;

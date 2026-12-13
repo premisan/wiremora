@@ -599,6 +599,16 @@ export const App: React.FC = () => {
     }, 320);
   }, []);
 
+  const lastLiveErrorRef = useRef<string>('');
+
+  useEffect(() => {
+    const err = status?.live.lastError || '';
+    if (err && err !== lastLiveErrorRef.current && !status?.live.running) {
+      showToast(t('toast.captureError', { err }));
+    }
+    lastLiveErrorRef.current = err;
+  }, [status?.live.lastError, status?.live.running, showToast, t]);
+
   useEffect(() => {
     const es = new EventSource('/api/events');
     es.addEventListener('status', (ev) => {
