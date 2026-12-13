@@ -1623,7 +1623,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
           {isLive && (
             <button
-              className={`btn btn-xs ${livePaused ? 'btn-danger' : ''}`}
+              className={`btn btn-xs ${livePaused ? 'btn-amber' : ''}`}
               onClick={() => setLivePaused((v) => !v)}
               title={t('topology.liveSyncTitle')}
             >

@@ -288,7 +288,7 @@ export function protocolColor(proto: string): string {
       return '#22d3ee';
     case 'ICMP':
     case 'ICMPV6':
-      return '#f472b6';
+      return '#84cc16';
     case 'ARP':
       return '#fb923c';
     case 'SYSLOG':

@@ -1464,6 +1464,18 @@ mark.search-hl {
   color: var(--accent);
 }
 
+.topology-toolbar .btn.btn-amber {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: var(--amber);
+}
+
+.topology-toolbar .btn.btn-amber:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
 .topology-body {
   flex: 1;
   min-height: 0;

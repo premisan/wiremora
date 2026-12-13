@@ -14,7 +14,7 @@ var sessionPalette = []string{
 	"#a78bfa", // violet
 	"#34d399", // emerald
 	"#fbbf24", // amber
-	"#fb7185", // rose
+	"#60a5fa", // blue
 	"#22d3ee", // cyan
 	"#f97316", // orange
 	"#818cf8", // indigo
