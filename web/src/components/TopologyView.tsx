@@ -21,61 +21,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { api, formatBytes, protocolColor, stateBadgeClass } from '../api';
+import { PROTOCOL_FILTER_PRESETS, api, formatBytes, protocolColor, stateBadgeClass } from '../api';
 import { useI18n, type I18nKey } from '../i18n';
 import type { SessionInfo, TopologyData, TopologyEdge, TopologyNode } from '../types';
 
 type LayoutMode = 'force' | 'radial' | 'circle';
 type MetricMode = 'bytes' | 'packets';
-
-interface TopologyPreset {
-  id: string;
-  label?: string;
-  labelKey?: I18nKey;
-  titleKey: I18nKey;
-  filterExpr: string;
-  color: string;
-}
-
-const TOPOLOGY_PRESETS: TopologyPreset[] = [
-  {
-    id: 'http',
-    label: 'HTTP',
-    titleKey: 'topology.presetHttpTitle',
-    filterExpr: 'http',
-    color: protocolColor('HTTP'),
-  },
-  {
-    id: 'http-error',
-    labelKey: 'topology.presetHttpError',
-    titleKey: 'topology.presetHttpErrorTitle',
-    filterExpr: 'http && http.status >= 400',
-    color: 'var(--rose)',
-  },
-  {
-    id: 'web',
-    labelKey: 'topology.presetWeb',
-    titleKey: 'topology.presetWebTitle',
-    filterExpr: 'http || tls',
-    color: protocolColor('TLS'),
-  },
-  {
-    id: 'dns',
-    label: 'DNS',
-    titleKey: 'topology.presetDnsTitle',
-    filterExpr: 'dns',
-    color: protocolColor('DNS'),
-  },
-  {
-    id: 'ws',
-    label: 'WS',
-    titleKey: 'topology.presetWsTitle',
-    filterExpr: 'ws',
-    color: protocolColor('WS'),
-  },
-];
-
-const PRESET_COVERED_PROTOS = new Set(['HTTP', 'DNS', 'WS']);
 
 interface Point {
   x: number;
@@ -445,7 +396,6 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
   const [data, setData] = useState<TopologyData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [activePresetId, setActivePresetId] = useState<string>('');
   const [protocolFilter, setProtocolFilter] = useState('');
   const [anomalyOnly, setAnomalyOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -494,19 +444,13 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  const activePreset = useMemo(
-    () => TOPOLOGY_PRESETS.find((p) => p.id === activePresetId) ?? null,
-    [activePresetId],
-  );
-
   // Fetch topology data from backend
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     api
       .getTopology({
-        filter: activePreset?.filterExpr || undefined,
-        protocol: activePreset ? undefined : protocolFilter || undefined,
+        protocol: protocolFilter || undefined,
         anomaly: anomalyOnly || undefined,
         maxNodes: 150,
       })
@@ -524,7 +468,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activePreset, protocolFilter, anomalyOnly, refreshToken]);
+  }, [protocolFilter, anomalyOnly, refreshToken]);
 
   // Apply client-side search filter (matching nodes + their incident edges and immediate peers)
   const { visibleNodes, visibleEdges, matchedNodeIds } = useMemo(() => {
@@ -910,13 +854,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
   const applyScopedFilter = (baseExpr: string) => {
     const extra: string[] = [];
-    if (activePreset?.filterExpr) {
-      extra.push(
-        activePreset.filterExpr.includes(' ')
-          ? `(${activePreset.filterExpr})`
-          : activePreset.filterExpr,
-      );
-    } else if (protocolFilter) {
+    if (protocolFilter) {
       extra.push(protocolFilter.toLowerCase());
     }
     if (anomalyOnly) {
@@ -930,14 +868,9 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     onApplyFilter(`${wrappedBase} && ${extra.join(' && ')}`);
   };
 
-  const extraProtocols = useMemo(
-    () => (data?.protocols || []).filter((p) => !PRESET_COVERED_PROTOS.has(p.toUpperCase())).slice(0, 6),
-    [data?.protocols],
-  );
-
   const hasAnyCapture = (data?.totalPackets ?? 0) > 0 || (data?.protocols?.length ?? 0) > 0;
 
-  if (!loading && !hasAnyCapture && !activePresetId && !protocolFilter && !anomalyOnly) {
+  if (!loading && !hasAnyCapture && !protocolFilter && !anomalyOnly) {
     return (
       <div className="empty-state">
         <Network size={30} color="var(--text-3)" />
@@ -976,60 +909,22 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
               {t('topology.presetsLabel')}
             </span>
             <button
-              className={`chip ${!activePresetId && protocolFilter === '' && !anomalyOnly ? 'active' : ''}`}
+              className={`chip ${protocolFilter === '' && !anomalyOnly ? 'active' : ''}`}
               onClick={() => {
-                setActivePresetId('');
                 setProtocolFilter('');
                 setAnomalyOnly(false);
               }}
             >
               {t('topology.allProtocols')}
             </button>
-            {TOPOLOGY_PRESETS.map((preset) => {
-              const active = activePresetId === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  className={`chip ${active ? 'active' : ''}`}
-                  title={t(preset.titleKey)}
-                  onClick={() => {
-                    setProtocolFilter('');
-                    setActivePresetId(active ? '' : preset.id);
-                  }}
-                  style={
-                    active
-                      ? {
-                          borderColor: preset.color,
-                          color: preset.color,
-                          background: preset.color.startsWith('#') ? `${preset.color}22` : undefined,
-                        }
-                      : undefined
-                  }
-                >
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      background: preset.color,
-                      display: 'inline-block',
-                    }}
-                  />
-                  {preset.labelKey ? t(preset.labelKey) : preset.label}
-                </button>
-              );
-            })}
-            {extraProtocols.map((proto) => {
-              const active = !activePresetId && protocolFilter === proto;
+            {PROTOCOL_FILTER_PRESETS.map((proto) => {
+              const active = protocolFilter.toUpperCase() === proto;
               const col = protocolColor(proto);
               return (
                 <button
                   key={proto}
                   className={`chip ${active ? 'active' : ''}`}
-                  onClick={() => {
-                    setActivePresetId('');
-                    setProtocolFilter(active ? '' : proto);
-                  }}
+                  onClick={() => setProtocolFilter(active ? '' : proto)}
                   style={
                     active
                       ? { borderColor: col, color: col, background: `${col}22` }
@@ -1127,7 +1022,6 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
               <button
                 className="btn"
                 onClick={() => {
-                  setActivePresetId('');
                   setProtocolFilter('');
                   setAnomalyOnly(false);
                   setSearchQuery('');

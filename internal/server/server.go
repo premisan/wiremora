@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -78,6 +80,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/clear", s.handleClear)
 	s.mux.HandleFunc("POST /api/open", s.handleOpenLocalFile)
 	s.mux.HandleFunc("POST /api/fs/pick", s.handleFSPick)
+	s.mux.HandleFunc("POST /api/export/save", s.handleExportSave)
 	s.mux.HandleFunc("GET /api/export.pcap", s.handleExport)
 	s.mux.HandleFunc("GET /api/export.pcapng", s.handleExport)
 	s.mux.HandleFunc("GET /api/packets", s.handlePackets)
@@ -215,6 +218,124 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Exported-Packets", strconv.Itoa(plan.Count()))
 	w.WriteHeader(http.StatusOK)
 	_ = s.store.WriteExportPlan(w, plan, format)
+}
+
+func (s *Server) handleExportSave(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Filter   string `json:"filter"`
+		Session  int    `json:"session"`
+		Protocol string `json:"protocol"`
+		Anomaly  bool   `json:"anomaly"`
+		Marked   bool   `json:"marked"`
+		Format   string `json:"format"`
+		Filename string `json:"filename"`
+		Path     string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+
+	plan, err := s.store.PrepareExport(store.PacketQuery{
+		FilterExpr: req.Filter,
+		SessionID:  req.Session,
+		Protocol:   req.Protocol,
+		Anomaly:    req.Anomaly,
+		Marked:     req.Marked,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format != "pcap" {
+		format = "pcapng"
+	}
+	suggestedName := sanitizeExportFilename(req.Filename, format)
+
+	targetRaw := strings.TrimSpace(req.Path)
+	if targetRaw == "" {
+		selected, cancelled, supported, pickErr := pickLocalSaveFileDialog(r.Context(), suggestedName)
+		if pickErr != nil {
+			writeErr(w, http.StatusInternalServerError, pickErr.Error())
+			return
+		}
+		if !supported {
+			writeJSON(w, http.StatusOK, map[string]any{"supported": false})
+			return
+		}
+		if cancelled || strings.TrimSpace(selected) == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"supported": true, "cancelled": true})
+			return
+		}
+		targetRaw = selected
+	}
+
+	resolved, err := expandLocalPath(targetRaw)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	actualFmt := format
+	lower := strings.ToLower(resolved)
+	if strings.HasSuffix(lower, ".pcap") {
+		actualFmt = "pcap"
+	} else if strings.HasSuffix(lower, ".pcapng") {
+		actualFmt = "pcapng"
+	}
+
+	dir := filepath.Dir(resolved)
+	tmpFile, err := os.CreateTemp(dir, ".wiremora-export-*.tmp")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to create output file: "+err.Error())
+		return
+	}
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	bw := bufio.NewWriterSize(tmpFile, 256*1024)
+	if err := s.store.WriteExportPlan(bw, plan, actualFmt); err != nil {
+		_ = tmpFile.Close()
+		writeErr(w, http.StatusInternalServerError, "failed to write capture file: "+err.Error())
+		return
+	}
+	if err := bw.Flush(); err != nil {
+		_ = tmpFile.Close()
+		writeErr(w, http.StatusInternalServerError, "failed to flush capture file: "+err.Error())
+		return
+	}
+	info, statErr := tmpFile.Stat()
+	if err := tmpFile.Close(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to close capture file: "+err.Error())
+		return
+	}
+	if err := os.Rename(tmpPath, resolved); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to save capture file: "+err.Error())
+		return
+	}
+	cleanupTmp = false
+
+	var writtenBytes int64
+	if statErr == nil {
+		writtenBytes = info.Size()
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"supported": true,
+		"cancelled": false,
+		"path":      resolved,
+		"name":      filepath.Base(resolved),
+		"format":    actualFmt,
+		"packets":   plan.Count(),
+		"bytes":     writtenBytes,
+	})
 }
 
 func sanitizeExportFilename(name, format string) string {

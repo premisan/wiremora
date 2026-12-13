@@ -81,6 +81,49 @@ static char *wrPickFile(const char *promptCStr) {
 		return result;
 	}
 }
+
+static char *wrPickSaveFile(const char *promptCStr, const char *suggestedNameCStr) {
+	@autoreleasepool {
+		NSRunningApplication *prevApp = [[NSWorkspace sharedWorkspace] frontmostApplication];
+
+		NSSavePanel *panel = [NSSavePanel savePanel];
+		[panel setCanCreateDirectories:YES];
+		[panel setExtensionHidden:NO];
+		[panel setLevel:NSFloatingWindowLevel];
+		if (promptCStr != NULL && promptCStr[0] != '\0') {
+			[panel setMessage:[NSString stringWithUTF8String:promptCStr]];
+		}
+		if (suggestedNameCStr != NULL && suggestedNameCStr[0] != '\0') {
+			[panel setNameFieldStringValue:[NSString stringWithUTF8String:suggestedNameCStr]];
+		}
+		if (lastDirURL != nil) {
+			[panel setDirectoryURL:lastDirURL];
+		}
+
+		[NSApp activateIgnoringOtherApps:YES];
+		NSModalResponse resp = [panel runModal];
+
+		char *result = NULL;
+		if (resp == NSModalResponseOK) {
+			NSURL *url = [panel URL];
+			if (url != nil) {
+				lastDirURL = [url URLByDeletingLastPathComponent];
+				const char *utf8 = [[url path] UTF8String];
+				if (utf8 != NULL) {
+					result = strdup(utf8);
+				}
+			}
+		}
+
+		[panel orderOut:nil];
+		wrDrainEvents();
+
+		if (prevApp != nil && ![prevApp isEqual:[NSRunningApplication currentApplication]]) {
+			[prevApp activateWithOptions:0];
+		}
+		return result;
+	}
+}
 */
 import "C"
 
@@ -101,6 +144,25 @@ func nativePickFile(prompt string) (string, bool, error) {
 		defer C.free(unsafe.Pointer(cPrompt))
 	}
 	res := C.wrPickFile(cPrompt)
+	if res == nil {
+		return "", true, nil
+	}
+	defer C.free(unsafe.Pointer(res))
+	return C.GoString(res), false, nil
+}
+
+func nativePickSaveFile(prompt, suggestedName string) (string, bool, error) {
+	var cPrompt *C.char
+	if prompt != "" {
+		cPrompt = C.CString(prompt)
+		defer C.free(unsafe.Pointer(cPrompt))
+	}
+	var cName *C.char
+	if suggestedName != "" {
+		cName = C.CString(suggestedName)
+		defer C.free(unsafe.Pointer(cName))
+	}
+	res := C.wrPickSaveFile(cPrompt, cName)
 	if res == nil {
 		return "", true, nil
 	}

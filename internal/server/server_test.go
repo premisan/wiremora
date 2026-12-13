@@ -323,4 +323,49 @@ func TestServerEndpoints(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid export filter, got %d", rec.Code)
 	}
+
+	// 10. Save filtered export directly to local disk via POST /api/export/save
+	savePath := filepath.Join(tmpDir, "filtered-http.pcapng")
+	saveBody, _ := json.Marshal(map[string]any{
+		"protocol": "HTTP",
+		"format":   "pcapng",
+		"path":     savePath,
+	})
+	rec = doReq(h, http.MethodPost, "/api/export/save", saveBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/export/save failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var saveRes struct {
+		Supported bool   `json:"supported"`
+		Cancelled bool   `json:"cancelled"`
+		Path      string `json:"path"`
+		Name      string `json:"name"`
+		Format    string `json:"format"`
+		Packets   int    `json:"packets"`
+		Bytes     int64  `json:"bytes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &saveRes); err != nil {
+		t.Fatalf("decode save response failed: %v", err)
+	}
+	if !saveRes.Supported || saveRes.Cancelled || saveRes.Format != "pcapng" || saveRes.Packets != httpQueryRes.Matched || saveRes.Bytes <= 0 {
+		t.Fatalf("unexpected save response: %+v", saveRes)
+	}
+	savedRaw, err := os.ReadFile(savePath)
+	if err != nil {
+		t.Fatalf("read saved pcapng failed: %v", err)
+	}
+	savedRd, err := pcapio.NewReader(bytes.NewReader(savedRaw))
+	if err != nil {
+		t.Fatalf("saved pcapng is invalid: %v", err)
+	}
+	savedCount := 0
+	for {
+		if _, err := savedRd.NextPacket(); err != nil {
+			break
+		}
+		savedCount++
+	}
+	if savedCount != httpQueryRes.Matched {
+		t.Fatalf("expected %d packets in saved pcapng, got %d", httpQueryRes.Matched, savedCount)
+	}
 }

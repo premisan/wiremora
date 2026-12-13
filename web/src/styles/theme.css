@@ -527,18 +527,6 @@ select {
   color: var(--text-3);
 }
 
-.btn-export-filtered.active:not(:disabled) {
-  background: var(--accent-dim);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.btn-export-filtered.active:hover:not(:disabled) {
-  background: rgba(56, 189, 248, 0.24);
-  border-color: var(--accent);
-  color: var(--text-0);
-}
-
 .filter-chips {
   display: flex;
   align-items: center;
@@ -2073,11 +2061,6 @@ mark.search-hl {
 [data-theme='light'] .topbar-live-pill:hover {
   background: rgba(225, 29, 72, 0.18);
   color: #9f1239;
-}
-
-[data-theme='light'] .btn-export-filtered.active:hover:not(:disabled) {
-  background: rgba(2, 132, 199, 0.2);
-  color: #0369a1;
 }
 
 [data-theme='light'] .dropdown-panel,

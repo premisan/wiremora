@@ -5,9 +5,18 @@ import (
 	"sync"
 )
 
+type pickKind int
+
+const (
+	pickKindOpen pickKind = iota
+	pickKindSave
+)
+
 type pickRequest struct {
-	prompt string
-	reply  chan pickReply
+	kind          pickKind
+	prompt        string
+	suggestedName string
+	reply         chan pickReply
 }
 
 type pickReply struct {
@@ -48,7 +57,16 @@ func RunMainLoop(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case req := <-reqCh:
-			path, cancelled, err := nativePickFile(req.prompt)
+			var (
+				path      string
+				cancelled bool
+				err       error
+			)
+			if req.kind == pickKindSave {
+				path, cancelled, err = nativePickSaveFile(req.prompt, req.suggestedName)
+			} else {
+				path, cancelled, err = nativePickFile(req.prompt)
+			}
 			req.reply <- pickReply{
 				path:      path,
 				cancelled: cancelled,
@@ -70,6 +88,23 @@ func Active() bool {
 // PickFile opens the in-process native OS file dialog if active.
 // Returns handled=false if no native main-thread picker is active (caller may fall back).
 func PickFile(ctx context.Context, prompt string) (path string, cancelled bool, handled bool, err error) {
+	return dispatchPick(ctx, pickRequest{
+		kind:   pickKindOpen,
+		prompt: prompt,
+	})
+}
+
+// PickSaveFile opens the in-process native OS save-file dialog if active.
+// Returns handled=false if no native main-thread picker is active (caller may fall back).
+func PickSaveFile(ctx context.Context, prompt, suggestedName string) (path string, cancelled bool, handled bool, err error) {
+	return dispatchPick(ctx, pickRequest{
+		kind:          pickKindSave,
+		prompt:        prompt,
+		suggestedName: suggestedName,
+	})
+}
+
+func dispatchPick(ctx context.Context, req pickRequest) (path string, cancelled bool, handled bool, err error) {
 	stateMu.Lock()
 	if !active {
 		stateMu.Unlock()
@@ -89,8 +124,9 @@ func PickFile(ctx context.Context, prompt string) (path string, cancelled bool, 
 	}()
 
 	replyCh := make(chan pickReply, 1)
+	req.reply = replyCh
 	select {
-	case reqCh <- pickRequest{prompt: prompt, reply: replyCh}:
+	case reqCh <- req:
 	case <-ctx.Done():
 		return "", true, true, ctx.Err()
 	}

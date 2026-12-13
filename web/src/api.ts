@@ -172,6 +172,29 @@ export const api = {
     const endpoint = format === 'pcap' ? '/api/export.pcap' : '/api/export.pcapng';
     return `${endpoint}?${sp.toString()}`;
   },
+
+  saveExportLocal: (params: ExportParams) =>
+    request<{
+      supported: boolean;
+      cancelled?: boolean;
+      path?: string;
+      name?: string;
+      format?: 'pcapng' | 'pcap';
+      packets?: number;
+      bytes?: number;
+    }>('/api/export/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filter: params.filter || '',
+        session: params.session || 0,
+        protocol: params.protocol || '',
+        anomaly: Boolean(params.anomaly),
+        marked: Boolean(params.marked),
+        filename: params.filename || '',
+        format: params.format ?? 'pcapng',
+      }),
+    }),
 };
 
 export function buildExportPrefix(sourceName?: string, filteredOnly = false): string {
@@ -220,6 +243,8 @@ export function formatTimestamp(iso: string): string {
   const ms = pad(d.getMilliseconds(), 3);
   return `${y}-${m}-${day} ${hh}:${mm}:${ss}.${ms}`;
 }
+
+export const PROTOCOL_FILTER_PRESETS = ['HTTP', 'TLS', 'DNS', 'TCP', 'UDP', 'ICMP'] as const;
 
 export function protocolColor(proto: string): string {
   switch (proto.toUpperCase()) {

@@ -5,12 +5,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Download,
   Filter,
   Trash2,
   X,
 } from 'lucide-react';
-import { protocolColor } from '../api';
+import { PROTOCOL_FILTER_PRESETS, protocolColor } from '../api';
 import { type I18nKey, useI18n } from '../i18n';
 
 export interface FilterDynamicHints {
@@ -29,6 +28,7 @@ interface FilterBarProps {
   onToggleAnomaly: () => void;
   markedOnly: boolean;
   onToggleMarked: () => void;
+  onResetQuickFilters: () => void;
   markedCount: number;
   onPrevMark: () => void;
   onNextMark: () => void;
@@ -36,9 +36,6 @@ interface FilterBarProps {
   onClearSessionFilter: () => void;
   matchedCount: number;
   totalCount: number;
-  hasActiveFilter: boolean;
-  exporting?: boolean;
-  onExportFiltered: () => void;
   filterError: string;
   dynamicHints: FilterDynamicHints;
 }
@@ -52,7 +49,6 @@ interface Suggestion {
 
 const HISTORY_KEY = 'wiremora.filterHistory.v1';
 const MAX_HISTORY = 30;
-const QUICK_PROTOS = ['HTTP', 'TLS', 'WS', 'DNS', 'TCP', 'UDP', 'ICMP', 'ARP', 'SYSLOG'];
 
 const STATIC_SUGGESTIONS: { insert: string; label: string; descKey: I18nKey }[] = [
   { insert: 'http', label: 'http', descKey: 'fs.http' },
@@ -206,6 +202,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onToggleAnomaly,
   markedOnly,
   onToggleMarked,
+  onResetQuickFilters,
   markedCount,
   onPrevMark,
   onNextMark,
@@ -213,9 +210,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onClearSessionFilter,
   matchedCount,
   totalCount,
-  hasActiveFilter,
-  exporting = false,
-  onExportFiltered,
   filterError,
   dynamicHints,
 }) => {
@@ -510,22 +504,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)', minWidth: 110, textAlign: 'right' }}>
           {matchedCount.toLocaleString()} / {totalCount.toLocaleString()} pkts
         </div>
-        <button
-          type="button"
-          className={`btn btn-export-filtered ${hasActiveFilter && matchedCount > 0 ? 'active' : ''}`}
-          disabled={matchedCount <= 0 || exporting}
-          onClick={onExportFiltered}
-          title={
-            matchedCount <= 0
-              ? t('filter.exportEmptyTitle')
-              : hasActiveFilter
-                ? t('filter.exportFilteredTitle', { count: matchedCount.toLocaleString() })
-                : t('filter.exportAllTitle', { count: matchedCount.toLocaleString() })
-          }
-        >
-          <Download size={13} />
-          {hasActiveFilter ? t('filter.exportFilteredBtn') : t('filter.exportAllBtn')}
-        </button>
       </form>
 
       {filterError && (
@@ -536,7 +514,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
       <div className="filter-chips">
         <span style={{ fontSize: 11, color: 'var(--text-3)', marginRight: 2 }}>{t('filter.quickFilters')}</span>
-        {QUICK_PROTOS.map((proto) => {
+        <button
+          className={`chip ${protocolFilter === '' && !anomalyOnly && !markedOnly ? 'active' : ''}`}
+          onClick={onResetQuickFilters}
+        >
+          {t('filter.allProtocols')}
+        </button>
+        {PROTOCOL_FILTER_PRESETS.map((proto) => {
           const active = protocolFilter.toUpperCase() === proto;
           const col = protocolColor(proto);
           return (
