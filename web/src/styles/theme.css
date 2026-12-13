@@ -211,7 +211,9 @@ select {
   position: absolute;
   top: calc(100% + 5px);
   left: 0;
-  min-width: 248px;
+  width: max-content;
+  min-width: 264px;
+  max-width: min(420px, calc(100vw - 24px));
   z-index: 120;
   background: var(--bg-1);
   border: 1px solid var(--border-strong);
@@ -274,27 +276,44 @@ select {
 .menubar-item-main {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
   flex: 1;
+}
+
+.menubar-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
 }
 
 .menubar-item-label {
   font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menubar-item-sub {
   font-size: 11px;
   color: var(--text-3);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menubar-item-meta {
   font-size: 11px;
   color: var(--text-3);
   flex-shrink: 0;
+  white-space: nowrap;
   margin-left: 8px;
+}
+
+.menubar-item-head .menubar-item-meta {
+  margin-left: 0;
 }
 
 .menubar-item-accent {

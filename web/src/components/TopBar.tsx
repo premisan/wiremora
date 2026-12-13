@@ -157,16 +157,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isLive = Boolean(status?.live.running);
   const isFileLoaded = !isLive && status?.sourceKind === 'file';
   const hasPackets = (status?.packetCount ?? 0) > 0;
-  const showResetAction = isLive || isFileLoaded || hasPackets;
+  const canClearCapture = isLive || (!isFileLoaded && hasPackets);
 
-  const handleContextClear = async () => {
+  const handleCloseFile = async () => {
+    setOpenMenu(null);
+    await api.clear(false);
+    onNotify(t('toast.fileClosed'));
+    onRefresh();
+  };
+
+  const handleClearCapture = async () => {
     setOpenMenu(null);
     if (isLive) {
       await api.clear(true);
       onNotify(t('toast.bufferCleared'));
-    } else if (isFileLoaded) {
-      await api.clear(false);
-      onNotify(t('toast.fileClosed'));
     } else {
       await api.clear(false);
       onNotify(t('toast.captureCleared'));
@@ -179,17 +183,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     onExportPackets({ filteredOnly, format });
   };
 
-  const resetLabel = isLive
-    ? t('menu.clearBuffer')
-    : isFileLoaded
-      ? t('menu.closeFile')
-      : t('menu.clearCapture');
-
-  const resetTitle = isLive
-    ? t('topbar.clearBufferTitle')
-    : isFileLoaded
-      ? t('topbar.closeFileTitle')
-      : t('topbar.clearCaptureTitle');
+  const captureClearTitle = isLive ? t('topbar.clearBufferTitle') : t('topbar.clearCaptureTitle');
 
   const toggleMenu = (id: MenuId) => {
     setOpenMenu((cur) => (cur === id ? null : id));
@@ -257,14 +251,16 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     <Download size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">
-                      <span className="menubar-item-label">{t('menu.exportFilteredPcapng')}</span>
+                      <span className="menubar-item-head">
+                        <span className="menubar-item-label">{t('menu.exportFilteredPcapng')}</span>
+                        {hasPackets && (
+                          <span className={`menubar-item-meta mono ${hasActiveFilter ? 'menubar-item-accent' : ''}`}>
+                            {matchedCount.toLocaleString()} / {totalCount.toLocaleString()}
+                          </span>
+                        )}
+                      </span>
                       <span className="menubar-item-sub">{t('menu.exportFilteredPcapngSub')}</span>
                     </span>
-                    {hasPackets && (
-                      <span className={`menubar-item-meta mono ${hasActiveFilter ? 'menubar-item-accent' : ''}`}>
-                        {matchedCount.toLocaleString()} / {totalCount.toLocaleString()}
-                      </span>
-                    )}
                   </button>
 
                   <div className="menubar-sep" role="separator" />
@@ -303,19 +299,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                     type="button"
                     role="menuitem"
                     className="menubar-item"
-                    disabled={!showResetAction}
-                    title={resetTitle}
-                    onClick={handleContextClear}
+                    disabled={!isFileLoaded}
+                    title={t('topbar.closeFileTitle')}
+                    onClick={handleCloseFile}
                   >
-                    {isLive ? (
-                      <RotateCcw size={14} className="menubar-item-icon" />
-                    ) : isFileLoaded ? (
-                      <FileX2 size={14} className="menubar-item-icon" />
-                    ) : (
-                      <Trash2 size={14} className="menubar-item-icon" />
-                    )}
+                    <FileX2 size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">
-                      <span className="menubar-item-label">{resetLabel}</span>
+                      <span className="menubar-item-label">{t('menu.closeFile')}</span>
                     </span>
                   </button>
                 </div>
@@ -373,9 +363,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                     type="button"
                     role="menuitem"
                     className="menubar-item"
-                    disabled={!showResetAction}
-                    title={resetTitle}
-                    onClick={handleContextClear}
+                    disabled={!canClearCapture}
+                    title={captureClearTitle}
+                    onClick={handleClearCapture}
                   >
                     {isLive ? (
                       <RotateCcw size={14} className="menubar-item-icon" />
