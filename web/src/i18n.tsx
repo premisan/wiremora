@@ -27,10 +27,10 @@ export function detectInitialLang(): Lang {
 const en = {
   // Navigation & TopBar
   'nav.packets': 'Packets',
-  'nav.sessions': 'Sessions & Flow',
+  'nav.sessions': 'Sessions',
   'nav.topology': 'Topology',
-  'nav.search': 'Message Search',
-  'nav.analytics': 'Analytics & I/O',
+  'nav.search': 'Search',
+  'nav.analytics': 'Analytics',
   'topbar.connecting': 'Connecting...',
   'topbar.stopCapture': 'Stop live capture',
   'topbar.startCapture': 'Start live capture',
@@ -398,11 +398,11 @@ export type I18nKey = keyof typeof en;
 
 const ko: Record<I18nKey, string> = {
   // Navigation & TopBar
-  'nav.packets': '패킷 분석',
-  'nav.sessions': '세션 · 흐름도',
+  'nav.packets': '패킷',
+  'nav.sessions': '세션',
   'nav.topology': '토폴로지',
-  'nav.search': '메시지 검색',
-  'nav.analytics': '통계 · I/O',
+  'nav.search': '검색',
+  'nav.analytics': '통계',
   'topbar.connecting': '연결 중...',
   'topbar.stopCapture': '실시간 캡처 중지',
   'topbar.startCapture': '실시간 캡처 시작',
