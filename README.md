@@ -4,12 +4,28 @@
 
 A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` analysis in your web browser (`localhost:<port>`).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/packets-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/packets-light.png">
+    <img alt="Wiremora Packet Analyzer" src="docs/screenshots/packets-dark.png" width="100%">
+  </picture>
+</p>
+
 ## Features
 
 - **Direct Local File & Stream Input**: Open multi-GB `.pcap` / `.pcapng` files directly from local disk (CLI arg or OS native file picker, with zero browser upload overhead), stream live PCAP via `stdin`, or capture live from local network interfaces
 - **Hybrid Dissection Engine**: Built-in pure-Go fast parser (Ethernet, ARP, IPv4/IPv6, ICMP, TCP, UDP, DNS, HTTP, TLS, WebSocket, SSH, Syslog) + on-demand `tshark` deep dissection
 - **Session & Flow Visualization**: Color-coded sessions, TCP lifecycle & anomaly detection (retransmissions, RST, HTTP/DNS errors), Client ↔ Server sequence timeline, Follow Stream, and pop-out session tabs
 - **Analysis Workflow Tools**: Display filter autocomplete & history, packet markers (`M`) & notes (saved in `.pcapng` comments compatible with Wireshark), full-text/regex/hex payload search with history, traffic analytics, and Light/Dark themes (English & Korean UI)
+
+## Screenshots
+
+| Network Topology | Session Sequence Timeline |
+| :---: | :---: |
+| ![Network Topology](docs/screenshots/topology-dark.png) | ![Session Sequence Timeline](docs/screenshots/sessions-dark.png) |
+| **Traffic Analytics** | **Light Theme** |
+| ![Traffic Analytics](docs/screenshots/analytics-dark.png) | ![Light Theme](docs/screenshots/packets-light.png) |
 
 ## Prerequisites
 

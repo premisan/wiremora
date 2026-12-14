@@ -4,12 +4,28 @@
 
 웹 브라우저(`localhost:<port>`)에서 실시간 패킷 캡처와 `.pcap` / `.pcapng` 분석을 수행하는 단일 바이너리 CLI 도구입니다.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/packets-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/packets-light.png">
+    <img alt="Wiremora 패킷 분석 화면" src="docs/screenshots/packets-dark.png" width="100%">
+  </picture>
+</p>
+
 ## 주요 기능
 
 - **로컬 파일 직접 열기 & 스트림 입력**: 브라우저 업로드 없이 로컬 디스크에서 `.pcap`/`.pcapng` 대용량 파일을 직접 읽기(CLI 인자·OS 파일 선택 창), `stdin` 파이프 스트리밍, 네트워크 인터페이스 실시간 캡처 지원
 - **하이브리드 분석 엔진**: 순수 Go 고속 파서(Ethernet, ARP, IPv4/IPv6, ICMP, TCP, UDP, DNS, HTTP, TLS, WebSocket, SSH, Syslog) + `tshark` 심층 디섹션 연동
 - **세션 · 흐름도 시각화**: 세션별 컬러 구분, TCP 상태 추적 및 이상 탐지(재전송·RST·오류), Client ↔ Server 시퀀스 흐름도, Follow Stream, 세션 새 탭 열기
 - **편의 분석 도구**: 디스플레이 필터 자동 완성·히스토리, 패킷 마커(단축키 `M`) 및 메모(`.pcapng` 저장 시 Wireshark 호환 코멘트 보존), 페이로드 전문 검색(텍스트·정규식·Hex)·검색 히스토리, 트래픽 통계, 다크/라이트 모드 및 한·영 UI 지원
+
+## 스크린샷
+
+| 네트워크 토폴로지 | 세션 시퀀스 흐름도 |
+| :---: | :---: |
+| ![네트워크 토폴로지](docs/screenshots/topology-dark.png) | ![세션 시퀀스 흐름도](docs/screenshots/sessions-dark.png) |
+| **트래픽 통계** | **라이트 테마** |
+| ![트래픽 통계](docs/screenshots/analytics-dark.png) | ![라이트 테마](docs/screenshots/packets-light.png) |
 
 ## 사전 요구사항
 
