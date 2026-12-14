@@ -32,11 +32,24 @@ A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` an
 ### Build Requirements
 - **Go** 1.26+
 - **Node.js** 18+ (with `npm`)
-- **make**
+- **make** & Xcode Command Line Tools (on macOS, required for `make` and CGo-based native file dialogs)
 
 ### Optional Runtime Tools (Recommended)
 - **Live Capture**: One of `dumpcap`, `tshark`, or `tcpdump` (macOS includes `tcpdump` by default)
-- **Deep Protocol Dissection**: `tshark` (e.g., `brew install wireshark`)
+- **Deep Protocol Dissection**: `tshark` (included with Wireshark CLI tools)
+
+### Installing on macOS (Homebrew)
+
+```bash
+# Xcode Command Line Tools (provides make and CGo compiler)
+xcode-select --install
+
+# Required build tools (Go, Node.js / npm)
+brew install go node
+
+# Optional (recommended): tshark & dumpcap for deep dissection and live capture
+brew install wireshark
+```
 
 ## Installation
 

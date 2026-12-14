@@ -32,11 +32,24 @@
 ### 빌드 시 필수
 - **Go** 1.26+
 - **Node.js** 18+ (`npm` 포함)
-- **make**
+- **make** 및 Xcode Command Line Tools (macOS 기준, `make` 및 CGo 기반 네이티브 파일 선택 창 빌드에 필요)
 
 ### 실행 시 선택 (권장)
 - **실시간 캡처**: `dumpcap`, `tshark`, `tcpdump` 중 하나 (macOS는 `tcpdump` 기본 내장)
-- **심층 프로토콜 디섹션**: `tshark` (`brew install wireshark` 등)
+- **심층 프로토콜 디섹션**: `tshark` (Wireshark CLI 도구에 포함)
+
+### macOS 설치 방법 (Homebrew)
+
+```bash
+# Xcode Command Line Tools (make 및 CGo 컴파일러 포함)
+xcode-select --install
+
+# 빌드 필수 패키지 (Go, Node.js / npm)
+brew install go node
+
+# 실행 시 선택 (권장): 심층 디섹션 및 실시간 캡처용 tshark, dumpcap
+brew install wireshark
+```
 
 ## 설치
 
