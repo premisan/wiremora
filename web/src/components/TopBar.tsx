@@ -218,7 +218,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     <FolderOpen size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">
-                      <span className="menubar-item-label">{t('menu.openFile')}</span>
+                      <span className="menubar-item-head">
+                        <span className="menubar-item-label">{t('menu.openFile')}</span>
+                        <span className="menubar-item-meta mono">{isMac ? '⌥⌘O' : 'Ctrl+Alt+O'}</span>
+                      </span>
                     </span>
                   </button>
 
@@ -329,7 +332,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     <Radio size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">
-                      <span className="menubar-item-label">{t('menu.startCapture')}</span>
+                      <span className="menubar-item-head">
+                        <span className="menubar-item-label">{t('menu.startCapture')}</span>
+                        <span className="menubar-item-meta mono">{isMac ? '⌥⌘R' : 'Ctrl+Alt+R'}</span>
+                      </span>
                     </span>
                   </button>
 

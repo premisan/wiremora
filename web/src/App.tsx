@@ -783,6 +783,8 @@ export const App: React.FC = () => {
       showToast(t('toast.fileError', { err: e instanceof Error ? e.message : t('toast.unknownError') }));
     }
   };
+  const handlePickAndOpenLocalFileRef = useRef(handlePickAndOpenLocalFile);
+  handlePickAndOpenLocalFileRef.current = handlePickAndOpenLocalFile;
 
   // Locate and jump directly to ANY packet ID (even #950,000 in a 2GB capture!)
   const handleJumpToPacket = async (packetId: number, spans: SearchSpan[] = [], hlQuery = '') => {
@@ -997,22 +999,47 @@ export const App: React.FC = () => {
     ],
   );
 
-  // Cmd/Ctrl+S for Save, Shift+Cmd/Ctrl+S for Save As (.pcapng)
+  // Global menu shortcuts:
+  // - Save: Cmd/Ctrl+S, Save As: Shift+Cmd/Ctrl+S
+  // - Open File: Option+Cmd+O (macOS) / Ctrl+Alt+O (Win/Linux) — avoids Chrome's Cmd/Ctrl+O & Ctrl+Shift+O
+  // - Start Live Capture: Option+Cmd+R (macOS) / Ctrl+Alt+R (Win/Linux) — avoids Chrome's Cmd/Ctrl+R, Opt+Cmd+L, etc.
   useEffect(() => {
+    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+    const isLiveRunning = Boolean(status?.live.running);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-      if (e.key.toLowerCase() !== 's') return;
-      if (totalCount <= 0) return;
-      e.preventDefault();
-      if (e.shiftKey) {
-        handleExportPackets({ mode: 'saveAs', format: 'pcapng' });
-      } else {
-        handleExportPackets({ mode: 'save', format: 'pcapng' });
+      if (e.repeat) return;
+
+      // Save / Save As
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.code === 'KeyS' || e.key.toLowerCase() === 's')) {
+        if (totalCount <= 0) return;
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleExportPackets({ mode: 'saveAs', format: 'pcapng' });
+        } else {
+          handleExportPackets({ mode: 'save', format: 'pcapng' });
+        }
+        return;
+      }
+
+      // Option+Cmd+<key> on macOS, Ctrl+Alt+<key> on Windows/Linux (non-conflicting with Chrome defaults)
+      const isAltMod = isMac
+        ? e.metaKey && e.altKey && !e.ctrlKey && !e.shiftKey
+        : e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
+      if (!isAltMod) return;
+
+      if (e.code === 'KeyO') {
+        e.preventDefault();
+        handlePickAndOpenLocalFileRef.current();
+      } else if (e.code === 'KeyR') {
+        if (isLiveRunning) return;
+        e.preventDefault();
+        setLiveModalSignal((n) => n + 1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [totalCount, handleExportPackets]);
+  }, [totalCount, status?.live.running, handleExportPackets]);
 
   return (
     <div className="app-shell">
