@@ -38,7 +38,6 @@ import { useI18n, type I18nKey } from '../i18n';
 import type { SessionInfo, TopologyData, TopologyEdge, TopologyNode } from '../types';
 
 type LayoutMode = 'force' | 'radial' | 'circle';
-type MetricMode = 'bytes' | 'packets';
 
 const LIVE_THROTTLE_MS = 1600;
 const MAX_ANIMATED_EDGES = 75;
@@ -65,22 +64,22 @@ interface TopologyViewProps {
   onOpenFollowStream: (sessionId: number) => void;
 }
 
-function nodeTotalTraffic(node: TopologyNode, metric: MetricMode): number {
-  return metric === 'bytes' ? node.bytesIn + node.bytesOut : node.packetsIn + node.packetsOut;
+function nodeTotalTraffic(node: TopologyNode): number {
+  return node.bytesIn + node.bytesOut;
 }
 
-function edgeTraffic(edge: TopologyEdge, metric: MetricMode): number {
-  return metric === 'bytes' ? edge.bytes : edge.packets;
+function edgeTraffic(edge: TopologyEdge): number {
+  return edge.bytes;
 }
 
-function nodeRadius(node: TopologyNode, maxTraffic: number, metric: MetricMode): number {
-  const v = nodeTotalTraffic(node, metric);
+function nodeRadius(node: TopologyNode, maxTraffic: number): number {
+  const v = nodeTotalTraffic(node);
   const ratio = maxTraffic > 0 ? Math.log1p(v) / Math.log1p(maxTraffic) : 0;
   return 18 + ratio * 12;
 }
 
-function edgeStrokeWidth(edge: TopologyEdge, maxTraffic: number, metric: MetricMode): number {
-  const v = edgeTraffic(edge, metric);
+function edgeStrokeWidth(edge: TopologyEdge, maxTraffic: number): number {
+  const v = edgeTraffic(edge);
   const ratio = maxTraffic > 0 ? Math.log1p(v) / Math.log1p(maxTraffic) : 0;
   return 1.5 + ratio * 3.8;
 }
@@ -708,7 +707,6 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const [anomalyOnly, setAnomalyOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('force');
-  const [metricMode, setMetricMode] = useState<MetricMode>('bytes');
   const [showHostnames, setShowHostnames] = useState(true);
   const [motionEnabled, setMotionEnabled] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
@@ -1329,13 +1327,13 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   }, [visibleNodes]);
 
   const maxNodeTraffic = useMemo(
-    () => Math.max(1, ...visibleNodes.map((n) => nodeTotalTraffic(n, metricMode))),
-    [visibleNodes, metricMode],
+    () => Math.max(1, ...visibleNodes.map((n) => nodeTotalTraffic(n))),
+    [visibleNodes],
   );
 
   const maxEdgeTraffic = useMemo(
-    () => Math.max(1, ...visibleEdges.map((e) => edgeTraffic(e, metricMode))),
-    [visibleEdges, metricMode],
+    () => Math.max(1, ...visibleEdges.map((e) => edgeTraffic(e))),
+    [visibleEdges],
   );
 
   // Pick top edges eligible for particle flow animation (keeps 60fps on large captures)
@@ -1348,10 +1346,10 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
       const aAct = edgeActivity[a.id]?.deltaTotal ?? 0;
       const bAct = edgeActivity[b.id]?.deltaTotal ?? 0;
       if (aAct !== bAct) return bAct - aAct;
-      return edgeTraffic(b, metricMode) - edgeTraffic(a, metricMode);
+      return edgeTraffic(b) - edgeTraffic(a);
     });
     return new Set(ranked.slice(0, MAX_ANIMATED_EDGES).map((e) => e.id));
-  }, [motionEnabled, visibleEdges, edgeActivity, metricMode]);
+  }, [motionEnabled, visibleEdges, edgeActivity]);
 
   // Active focus neighborhood (hover takes priority over selection for highlighting)
   const focusNodeId = hoveredNodeId ?? selectedNodeId;
@@ -1404,8 +1402,8 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
           peerId,
         };
       })
-      .sort((a, b) => edgeTraffic(b.edge, metricMode) - edgeTraffic(a.edge, metricMode));
-  }, [selectedNode, visibleEdges, nodeMap, metricMode]);
+      .sort((a, b) => edgeTraffic(b.edge) - edgeTraffic(a.edge));
+  }, [selectedNode, visibleEdges, nodeMap]);
 
   const selectedNodeSessions = useMemo(() => {
     if (!selectedNode) return [];
@@ -1444,10 +1442,10 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     }
     const anomalousEdges = visibleEdges.filter((e) => e.anomalyCount > 0).slice(0, 8);
     const topNodes = [...visibleNodes]
-      .sort((a, b) => nodeTotalTraffic(b, metricMode) - nodeTotalTraffic(a, metricMode))
+      .sort((a, b) => nodeTotalTraffic(b) - nodeTotalTraffic(a))
       .slice(0, 8);
     return { privateCount, publicCount, anomalousEdges, topNodes };
-  }, [visibleNodes, visibleEdges, metricMode]);
+  }, [visibleNodes, visibleEdges]);
 
   const openTopologyInNewTab = () => {
     const hash = selectedNodeId ? `#topology/${encodeURIComponent(selectedNodeId)}` : '#topology';
@@ -1596,21 +1594,6 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     : t('topology.layoutCircle')}
               </button>
             ))}
-          </div>
-
-          <div className="topology-segmented" role="group" aria-label="Weight metric">
-            <button
-              className={`topology-seg-btn ${metricMode === 'bytes' ? 'active' : ''}`}
-              onClick={() => setMetricMode('bytes')}
-            >
-              {t('topology.metricBytes')}
-            </button>
-            <button
-              className={`topology-seg-btn ${metricMode === 'packets' ? 'active' : ''}`}
-              onClick={() => setMetricMode('packets')}
-            >
-              {t('topology.metricPackets')}
-            </button>
           </div>
 
           <button
@@ -1775,7 +1758,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const isHovered = hoveredEdgeId === edge.id;
                     const isHighlighted = activeEdgeIds.has(edge.id);
                     const dimmed = hasFocus && !isHighlighted;
-                    const strokeWidth = edgeStrokeWidth(edge, maxEdgeTraffic, metricMode);
+                    const strokeWidth = edgeStrokeWidth(edge, maxEdgeTraffic);
                     const baseColor = edge.anomalyCount > 0 ? 'var(--rose)' : protocolColor(edge.primaryProto);
                     const act = edgeActivity[edge.id];
                     const hasLiveBurst = Boolean(act && act.deltaTotal > 0);
@@ -1788,8 +1771,8 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
                     const srcNode = nodeMap.get(edge.source);
                     const dstNode = nodeMap.get(edge.target);
-                    const r1 = srcNode ? nodeRadius(srcNode, maxNodeTraffic, metricMode) : 20;
-                    const r2 = dstNode ? nodeRadius(dstNode, maxNodeTraffic, metricMode) : 20;
+                    const r1 = srcNode ? nodeRadius(srcNode, maxNodeTraffic) : 20;
+                    const r2 = dstNode ? nodeRadius(dstNode, maxNodeTraffic) : 20;
 
                     const x1 = p1.x + ux * (r1 + 4);
                     const y1 = p1.y + uy * (r1 + 4);
@@ -1816,7 +1799,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const isLiveIdle = isLive && !hasLiveBurst && !isSelected && !isHovered;
 
                     // Dynamic particle speed: faster when active/heavy; idle links stay static during live capture
-                    const trafficRatio = Math.log1p(edgeTraffic(edge, metricMode)) / Math.log1p(maxEdgeTraffic);
+                    const trafficRatio = Math.log1p(edgeTraffic(edge)) / Math.log1p(maxEdgeTraffic);
                     const baseDur = hasLiveBurst
                       ? Math.max(1.05, 1.75 - Math.min(0.6, Math.log1p(act.deltaTotal) * 0.14))
                       : 4.0 - trafficRatio * 2.1;
@@ -2018,7 +2001,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                               fontWeight={600}
                               fill="var(--text-0)"
                             >
-                              {edge.primaryProto} · {metricMode === 'bytes' ? formatBytes(edge.bytes) : `${edge.packets}p`}
+                              {edge.primaryProto} · {formatBytes(edge.bytes)}
                             </text>
                           </g>
                         )}
@@ -2033,7 +2016,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                     const pt = positions[node.id];
                     if (!pt) return null;
 
-                    const r = nodeRadius(node, maxNodeTraffic, metricMode);
+                    const r = nodeRadius(node, maxNodeTraffic);
                     const isSelected = selectedNodeId === node.id;
                     const isHovered = hoveredNodeId === node.id;
                     const isHighlighted = activeNodeIds.has(node.id);
@@ -2048,7 +2031,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                       node.role === 'gateway' ||
                       node.role === 'dns' ||
                       node.degree >= 3 ||
-                      nodeTotalTraffic(node, metricMode) >= maxNodeTraffic * 0.55;
+                      nodeTotalTraffic(node) >= maxNodeTraffic * 0.55;
 
                     const displayPrimary =
                       showHostnames && node.hostnames && node.hostnames.length > 0
