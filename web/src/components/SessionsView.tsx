@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
   Bookmark,
   Clock,
   ExternalLink,
@@ -516,16 +514,38 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                           </span>
                         </div>
 
-                        <div className="arrow-line-wrap">
-                          {!isC2S && <ArrowLeft size={15} color={lineColor} style={{ marginRight: -3 }} />}
+                        <div
+                          className="arrow-line-wrap"
+                          style={{ opacity: hasAnom ? 1 : 0.88 }}
+                        >
+                          {!isC2S && (
+                            <svg
+                              width="11"
+                              height="13"
+                              viewBox="0 0 11 13"
+                              className="arrow-head"
+                              style={{ marginRight: -1 }}
+                              aria-hidden="true"
+                            >
+                              <path d="M11 1.25 L0.75 6.5 L11 11.75 Z" fill={lineColor} />
+                            </svg>
+                          )}
                           <div
                             className="arrow-line"
-                            style={{
-                              background: lineColor,
-                              opacity: hasAnom ? 0.95 : 0.78,
-                            }}
+                            style={{ background: lineColor }}
                           />
-                          {isC2S && <ArrowRight size={15} color={lineColor} style={{ marginLeft: -3 }} />}
+                          {isC2S && (
+                            <svg
+                              width="11"
+                              height="13"
+                              viewBox="0 0 11 13"
+                              className="arrow-head"
+                              style={{ marginLeft: -1 }}
+                              aria-hidden="true"
+                            >
+                              <path d="M0 1.25 L10.25 6.5 L0 11.75 Z" fill={lineColor} />
+                            </svg>
+                          )}
                         </div>
 
                         <div

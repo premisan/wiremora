@@ -62,7 +62,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   theme,
   onToggleTheme,
 }) => {
-  const { lang, toggleLang, t } = useI18n();
+  const { toggleLang, t } = useI18n();
   const menubarRef = useRef<HTMLDivElement>(null);
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const [showLiveModal, setShowLiveModal] = useState(false);
@@ -255,24 +255,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <Save size={14} className="menubar-item-icon" />
                     <span className="menubar-item-main">
                       <span className="menubar-item-head">
-                        <span className="menubar-item-label">{t('menu.saveAsPcapng')}</span>
+                        <span className="menubar-item-label">{t('menu.saveAs')}</span>
                         <span className="menubar-item-meta mono">{isMac ? '⇧⌘S' : 'Ctrl+Shift+S'}</span>
                       </span>
-                      <span className="menubar-item-sub">{t('menu.saveAsPcapngSub')}</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menubar-item"
-                    disabled={!hasPackets || exporting}
-                    onClick={() => handleExport('saveAs', 'pcap')}
-                  >
-                    <Save size={14} className="menubar-item-icon" />
-                    <span className="menubar-item-main">
-                      <span className="menubar-item-label">{t('menu.saveAsPcap')}</span>
-                      <span className="menubar-item-sub">{t('menu.saveAsPcapSub')}</span>
+                      <span className="menubar-item-sub">{t('menu.saveAsSub')}</span>
                     </span>
                   </button>
 
@@ -437,8 +423,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <span className="menubar-item-main">
                       <span className="menubar-item-label">{t('menu.language')}</span>
                     </span>
-                    <span className="menubar-item-meta mono">
-                      {lang.toUpperCase()} → {t('menu.languageNext')}
+                    <span className="menubar-item-meta">
+                      {t('menu.languageCurrent')} → {t('menu.languageNext')}
                     </span>
                   </button>
                 </div>

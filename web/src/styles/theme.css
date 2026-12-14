@@ -1258,13 +1258,18 @@ mark.search-hl {
   display: flex;
   align-items: center;
   gap: 0;
-  height: 14px;
+  height: 16px;
 }
 
 .arrow-line {
   flex: 1;
-  height: 2px;
-  border-radius: 1px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.arrow-head {
+  flex-shrink: 0;
+  display: block;
 }
 
 /* Search Panel */
