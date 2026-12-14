@@ -121,23 +121,104 @@ func TestListPodsSortingAndDebugFlag(t *testing.T) {
 	}
 }
 
+func TestBuildEphemeralSecurityContext(t *testing.T) {
+	capOnly := buildEphemeralSecurityContext(false)
+	if capOnly == nil {
+		t.Fatal("buildEphemeralSecurityContext(false) = nil, want non-nil")
+	}
+	if capOnly.Privileged != nil {
+		t.Fatalf("Privileged = %v, want nil", capOnly.Privileged)
+	}
+	if capOnly.RunAsNonRoot != nil {
+		t.Fatalf("RunAsNonRoot = %v, want nil", capOnly.RunAsNonRoot)
+	}
+	if capOnly.RunAsUser != nil {
+		t.Fatalf("RunAsUser = %v, want nil", capOnly.RunAsUser)
+	}
+	if capOnly.Capabilities == nil || len(capOnly.Capabilities.Add) != 2 ||
+		capOnly.Capabilities.Add[0] != "NET_ADMIN" || capOnly.Capabilities.Add[1] != "NET_RAW" {
+		t.Fatalf("Capabilities = %#v, want [NET_ADMIN NET_RAW]", capOnly.Capabilities)
+	}
+
+	priv := buildEphemeralSecurityContext(true)
+	if priv == nil {
+		t.Fatal("buildEphemeralSecurityContext(true) = nil, want non-nil")
+	}
+	if priv.Privileged == nil || !*priv.Privileged {
+		t.Fatalf("Privileged = %v, want true", priv.Privileged)
+	}
+	if priv.RunAsNonRoot == nil || *priv.RunAsNonRoot {
+		t.Fatalf("RunAsNonRoot = %v, want false", priv.RunAsNonRoot)
+	}
+	if priv.RunAsUser == nil || *priv.RunAsUser != 0 {
+		t.Fatalf("RunAsUser = %v, want 0", priv.RunAsUser)
+	}
+	if priv.Capabilities == nil || len(priv.Capabilities.Add) != 2 ||
+		priv.Capabilities.Add[0] != "NET_ADMIN" || priv.Capabilities.Add[1] != "NET_RAW" {
+		t.Fatalf("Capabilities = %#v, want [NET_ADMIN NET_RAW]", priv.Capabilities)
+	}
+}
+
 func TestFindReusableEphemeralContainerUsesWiremoraPrefixOnly(t *testing.T) {
 	priv := true
+	runAsNonRootFalse := false
+	runAsNonRootTrue := true
+	rootUID := int64(0)
+	nonRootUID := int64(1000)
+
 	pod := &corev1.Pod{
 		Spec: corev1.PodSpec{
 			EphemeralContainers: []corev1.EphemeralContainer{
 				{
 					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
-						Name:            "kubectl-net-cap-111111",
-						Image:           DefaultDebugImage,
-						SecurityContext: &corev1.SecurityContext{Privileged: &priv},
+						Name:  "kubectl-net-cap-111111",
+						Image: DefaultDebugImage,
+						SecurityContext: &corev1.SecurityContext{
+							Privileged:   &priv,
+							RunAsNonRoot: &runAsNonRootFalse,
+							RunAsUser:    &rootUID,
+						},
 					},
 				},
 				{
 					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
-						Name:            "wiremora-cap-222222",
-						Image:           DefaultDebugImage,
-						SecurityContext: &corev1.SecurityContext{Privileged: &priv},
+						Name:  "wiremora-cap-old111",
+						Image: DefaultDebugImage,
+						SecurityContext: &corev1.SecurityContext{
+							Privileged: &priv,
+						},
+					},
+				},
+				{
+					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name:  "wiremora-cap-uid222",
+						Image: DefaultDebugImage,
+						SecurityContext: &corev1.SecurityContext{
+							Privileged: &priv,
+							RunAsUser:  &nonRootUID,
+						},
+					},
+				},
+				{
+					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name:  "wiremora-cap-nonroot",
+						Image: DefaultDebugImage,
+						SecurityContext: &corev1.SecurityContext{
+							Privileged:   &priv,
+							RunAsNonRoot: &runAsNonRootTrue,
+							RunAsUser:    &rootUID,
+						},
+					},
+				},
+				{
+					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name:  "wiremora-cap-222222",
+						Image: DefaultDebugImage,
+						SecurityContext: &corev1.SecurityContext{
+							Privileged:   &priv,
+							RunAsNonRoot: &runAsNonRootFalse,
+							RunAsUser:    &rootUID,
+						},
 					},
 				},
 			},
@@ -145,6 +226,9 @@ func TestFindReusableEphemeralContainerUsesWiremoraPrefixOnly(t *testing.T) {
 		Status: corev1.PodStatus{
 			EphemeralContainerStatuses: []corev1.ContainerStatus{
 				{Name: "kubectl-net-cap-111111", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+				{Name: "wiremora-cap-old111", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+				{Name: "wiremora-cap-uid222", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+				{Name: "wiremora-cap-nonroot", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 				{Name: "wiremora-cap-222222", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 			},
 		},
@@ -159,6 +243,43 @@ func TestFindReusableEphemeralContainerUsesWiremoraPrefixOnly(t *testing.T) {
 	if got := FindReusableEphemeralContainer(pod, "custom/netshoot:v1", true); got != "" {
 		t.Fatalf("expected no reuse for different image, got %q", got)
 	}
+
+	// Pod containing only legacy privileged containers without explicit root must not be reused when privileged is required
+	legacyOnlyPod := &corev1.Pod{
+		Spec: corev1.PodSpec{
+			EphemeralContainers: []corev1.EphemeralContainer{
+				{
+					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name:            "wiremora-cap-old111",
+						Image:           DefaultDebugImage,
+						SecurityContext: &corev1.SecurityContext{Privileged: &priv},
+					},
+				},
+				{
+					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name:  "wiremora-cap-uid222",
+						Image: DefaultDebugImage,
+						SecurityContext: &corev1.SecurityContext{
+							Privileged: &priv,
+							RunAsUser:  &nonRootUID,
+						},
+					},
+				},
+			},
+		},
+		Status: corev1.PodStatus{
+			EphemeralContainerStatuses: []corev1.ContainerStatus{
+				{Name: "wiremora-cap-old111", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+				{Name: "wiremora-cap-uid222", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+			},
+		},
+	}
+	if got := FindReusableEphemeralContainer(legacyOnlyPod, DefaultDebugImage, true); got != "" {
+		t.Fatalf("expected no reuse for privileged container without explicit root, got %q", got)
+	}
+	if got := FindReusableEphemeralContainer(legacyOnlyPod, DefaultDebugImage, false); got != "wiremora-cap-old111" {
+		t.Fatalf("expected reuse when privileged is not required, got %q", got)
+	}
 }
 
 func TestEnsureEphemeralContainerPrivilegedFallback(t *testing.T) {
@@ -171,6 +292,7 @@ func TestEnsureEphemeralContainerPrivilegedFallback(t *testing.T) {
 	cs := fake.NewSimpleClientset(pod)
 	attempts := 0
 	var attachedName string
+	var firstSC, secondSC *corev1.SecurityContext
 	cs.PrependReactor("update", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		if action.GetSubresource() != "ephemeralcontainers" {
 			return false, nil, nil
@@ -178,6 +300,11 @@ func TestEnsureEphemeralContainerPrivilegedFallback(t *testing.T) {
 		attempts++
 		upd := action.(k8stesting.UpdateAction).GetObject().(*corev1.Pod)
 		last := upd.Spec.EphemeralContainers[len(upd.Spec.EphemeralContainers)-1]
+		if attempts == 1 {
+			firstSC = last.SecurityContext.DeepCopy()
+		} else if attempts == 2 {
+			secondSC = last.SecurityContext.DeepCopy()
+		}
 		if last.SecurityContext != nil && last.SecurityContext.Privileged != nil && *last.SecurityContext.Privileged {
 			return true, nil, fmt.Errorf("pods %q is forbidden: violates PodSecurity restricted: privileged container not allowed", pod.Name)
 		}
@@ -198,8 +325,33 @@ func TestEnsureEphemeralContainerPrivilegedFallback(t *testing.T) {
 	if attempts != 2 {
 		t.Fatalf("expected 2 attempts (privileged rejected -> capability-only fallback), got %d", attempts)
 	}
+	if !hasPrivilegedRootSecurityContext(firstSC) {
+		t.Fatalf("expected first attempt to request privileged root securityContext, got %#v", firstSC)
+	}
+	if secondSC == nil || secondSC.Privileged != nil || secondSC.RunAsUser != nil || secondSC.RunAsNonRoot != nil {
+		t.Fatalf("expected fallback attempt to use capability-only securityContext without privileged/root fields, got %#v", secondSC)
+	}
 	if !strings.HasPrefix(name, DebugContainerPrefix+"-") || name != attachedName {
 		t.Fatalf("expected wiremora-cap-* name %q, got %q", attachedName, name)
+	}
+}
+
+func TestIsPrivilegedPolicyError(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{fmt.Errorf("connection refused"), false},
+		{fmt.Errorf("privileged container not allowed"), true},
+		{fmt.Errorf("violates PodSecurity restricted"), true},
+		{fmt.Errorf("runAsNonRoot must not be false"), true},
+		{fmt.Errorf("runAsUser=0 is forbidden by policy"), true},
+	}
+	for _, tc := range cases {
+		if got := isPrivilegedPolicyError(tc.err); got != tc.want {
+			t.Fatalf("isPrivilegedPolicyError(%v) = %v, want %v", tc.err, got, tc.want)
+		}
 	}
 }
 

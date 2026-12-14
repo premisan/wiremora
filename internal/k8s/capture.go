@@ -290,6 +290,36 @@ func runEphemeralCapture(
 	return nil
 }
 
+func buildEphemeralSecurityContext(privileged bool) *corev1.SecurityContext {
+	sc := &corev1.SecurityContext{
+		Capabilities: &corev1.Capabilities{
+			Add: []corev1.Capability{"NET_ADMIN", "NET_RAW"},
+		},
+	}
+	if privileged {
+		priv := true
+		runAsNonRoot := false
+		runAsUser := int64(0)
+		sc.Privileged = &priv
+		sc.RunAsNonRoot = &runAsNonRoot
+		sc.RunAsUser = &runAsUser
+	}
+	return sc
+}
+
+func hasPrivilegedRootSecurityContext(sc *corev1.SecurityContext) bool {
+	if sc == nil || sc.Privileged == nil || !*sc.Privileged {
+		return false
+	}
+	if sc.RunAsUser == nil || *sc.RunAsUser != 0 {
+		return false
+	}
+	if sc.RunAsNonRoot != nil && *sc.RunAsNonRoot {
+		return false
+	}
+	return true
+}
+
 // FindReusableEphemeralContainer looks for an already-running Wiremora ephemeral debug container
 // on the pod that matches the requested debug image and privilege setting.
 func FindReusableEphemeralContainer(pod *corev1.Pod, debugImage string, requirePrivileged bool) string {
@@ -311,7 +341,7 @@ func FindReusableEphemeralContainer(pod *corev1.Pod, debugImage string, requireP
 			continue
 		}
 		if requirePrivileged {
-			if ec.SecurityContext == nil || ec.SecurityContext.Privileged == nil || !*ec.SecurityContext.Privileged {
+			if !hasPrivilegedRootSecurityContext(ec.SecurityContext) {
 				continue
 			}
 		}
@@ -360,15 +390,7 @@ func (c *ClientContext) EnsureEphemeralContainer(
 
 	attach := func(usePrivileged bool, name string, basePod *corev1.Pod) error {
 		podCopy := basePod.DeepCopy()
-		sc := &corev1.SecurityContext{
-			Capabilities: &corev1.Capabilities{
-				Add: []corev1.Capability{"NET_ADMIN", "NET_RAW"},
-			},
-		}
-		if usePrivileged {
-			p := true
-			sc.Privileged = &p
-		}
+		sc := buildEphemeralSecurityContext(usePrivileged)
 		ec := corev1.EphemeralContainer{
 			EphemeralContainerCommon: corev1.EphemeralContainerCommon{
 				Name:            name,
@@ -460,7 +482,9 @@ func isPrivilegedPolicyError(err error) bool {
 	return strings.Contains(msg, "privileged") ||
 		strings.Contains(msg, "podsecurity") ||
 		strings.Contains(msg, "violates podsecurity") ||
-		strings.Contains(msg, "securitycontext")
+		strings.Contains(msg, "securitycontext") ||
+		strings.Contains(msg, "runasnonroot") ||
+		strings.Contains(msg, "runasuser")
 }
 
 func cleanTcpdumpStderr(raw string) string {
