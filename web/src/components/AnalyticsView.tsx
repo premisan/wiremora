@@ -39,6 +39,11 @@ function formatRelTime(sec: number): string {
   return `${sec.toFixed(sec < 10 ? 2 : 1)}s`;
 }
 
+function formatFilterSec(sec: number, bucketWidth: number): string {
+  const digits = bucketWidth > 0 && bucketWidth < 0.01 ? 6 : bucketWidth > 0 && bucketWidth < 1 ? 4 : 3;
+  return Number(sec.toFixed(digits)).toString();
+}
+
 function formatPercent(part: number, total: number): string {
   if (total <= 0 || part <= 0) return '0.0%';
   const pct = (part / total) * 100;
@@ -81,6 +86,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
   const hoveredBucket = hoveredIdx !== null ? timeline[hoveredIdx] ?? null : null;
   const firstClock = formatClockTime(timeline[0]?.timestamp);
   const lastClock = formatClockTime(timeline[timeline.length - 1]?.timestamp);
+
+  const handleBucketClick = (bucket: (typeof timeline)[number], idx: number) => {
+    if (bucket.packets <= 0) return;
+    const startSec = bucket.relSec;
+    const endSec = bucket.endRelSec ?? timeline[idx + 1]?.relSec ?? analytics.durationSec;
+    const width = Math.max(0, endSec - startSec);
+    const startStr = formatFilterSec(startSec, width);
+    if (endSec > startSec) {
+      const endStr = formatFilterSec(endSec, width);
+      const upperOp = idx === timeline.length - 1 ? '<=' : '<';
+      onApplyFilter(`time >= ${startStr} && time ${upperOp} ${endStr}`);
+    } else {
+      onApplyFilter(`time >= ${startStr}`);
+    }
+  };
 
   return (
     <div className="analytics-workspace">
@@ -232,16 +252,27 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
 
               {timeline.map((b, idx) => {
                 const isHovered = hoveredIdx === idx;
+                const isClickable = b.packets > 0;
                 const heightPct = b.packets > 0 ? Math.max(2, (b.packets / maxBucketPkts) * 100) : 0;
                 const anomPct = b.anomalies > 0 ? Math.max(3, (b.anomalies / maxBucketPkts) * 100) : 0;
                 const clockStr = formatClockTime(b.timestamp);
-                const tip = `${clockStr ? `${clockStr} (` : ''}${formatRelTime(b.relSec)}${b.endRelSec != null ? `–${formatRelTime(b.endRelSec)}` : ''}${clockStr ? ')' : ''}: ${b.packets.toLocaleString()} pkts (${formatBytes(b.bytes)}), ${t('analytics.ioLegendAnomalies')} ${b.anomalies.toLocaleString()}`;
+                const baseTip = `${clockStr ? `${clockStr} (` : ''}${formatRelTime(b.relSec)}${b.endRelSec != null ? `–${formatRelTime(b.endRelSec)}` : ''}${clockStr ? ')' : ''}: ${b.packets.toLocaleString()} pkts (${formatBytes(b.bytes)}), ${t('analytics.ioLegendAnomalies')} ${b.anomalies.toLocaleString()}`;
+                const tip = isClickable ? `${baseTip} — ${t('analytics.ioClickHint')}` : baseTip;
 
                 return (
                   <div
                     key={idx}
                     title={tip}
+                    role={isClickable ? 'button' : undefined}
+                    tabIndex={isClickable ? 0 : undefined}
                     onMouseEnter={() => setHoveredIdx(idx)}
+                    onClick={() => handleBucketClick(b, idx)}
+                    onKeyDown={(e) => {
+                      if (isClickable && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        handleBucketClick(b, idx);
+                      }
+                    }}
                     style={{
                       flex: 1,
                       minWidth: 0,
@@ -253,7 +284,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ analytics, onApply
                       position: 'relative',
                       background: isHovered ? 'var(--bg-hover)' : 'transparent',
                       borderRadius: '4px 4px 0 0',
-                      cursor: 'default',
+                      cursor: isClickable ? 'pointer' : 'default',
                     }}
                   >
                     {/* Bar container sized accurately to plot area height */}

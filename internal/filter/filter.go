@@ -378,6 +378,8 @@ func (n *cmpNode) eval(p *dissect.Packet, ctx Context) bool {
 		return matchNum(p.PayloadLen, n.op, n.val)
 	case "frame.number", "id":
 		return matchNum(p.ID, n.op, n.val)
+	case "time", "reltime", "frame.time_relative":
+		return matchFloat(p.RelTimeSec, n.op, n.val)
 	case "tcp.flags.syn":
 		return p.TCP != nil && matchBool(p.TCP.Flags&0x02 != 0, n.op, n.val)
 	case "tcp.flags.ack":
@@ -481,4 +483,40 @@ func matchBool(actual bool, op, target string) bool {
 		return actual != want
 	}
 	return actual == want
+}
+
+func matchFloat(actual float64, op, target string) bool {
+	s := strings.TrimSpace(target)
+	if len(s) > 1 && (s[len(s)-1] == 's' || s[len(s)-1] == 'S') {
+		s = s[:len(s)-1]
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return false
+	}
+	const eps = 1e-9
+	switch op {
+	case "==":
+		diff := actual - v
+		if diff < 0 {
+			diff = -diff
+		}
+		return diff <= eps
+	case "!=":
+		diff := actual - v
+		if diff < 0 {
+			diff = -diff
+		}
+		return diff > eps
+	case ">":
+		return actual > v
+	case ">=":
+		return actual >= v-eps
+	case "<":
+		return actual < v
+	case "<=":
+		return actual <= v+eps
+	default:
+		return false
+	}
 }
