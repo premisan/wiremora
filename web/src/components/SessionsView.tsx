@@ -6,10 +6,21 @@ import {
   ExternalLink,
   Filter,
   GitBranch,
+  Globe,
   MessageSquareText,
   RefreshCw,
 } from 'lucide-react';
-import { api, formatBytes, formatMs, phaseBadgeClass, protocolColor, stateBadgeClass } from '../api';
+import {
+  api,
+  countryCodeToFlag,
+  formatBytes,
+  formatIPInfoTooltip,
+  formatMs,
+  phaseBadgeClass,
+  protocolColor,
+  stateBadgeClass,
+} from '../api';
+import { useIPInfo } from '../hooks/useIPInfo';
 import { useI18n } from '../i18n';
 import type { SessionDetail, SessionInfo, TimelineEvent } from '../types';
 
@@ -225,6 +236,35 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
   const totalEvents = detail?.totalEvents ?? events.length;
   const remainingEvents = Math.max(0, totalEvents - events.length);
 
+  // On-demand single-IP lookup only for public endpoints of the currently selected session.
+  const clientIPInfo = useIPInfo(detail?.clientIp);
+  const serverIPInfo = useIPInfo(detail?.serverIp);
+
+  const renderEndpointIPInfo = (res: ReturnType<typeof useIPInfo>) => {
+    if (!res.isPublic) return null;
+    if (res.loading) {
+      return (
+        <div className="endpoint-ipinfo loading">
+          <Globe size={10} />
+          <span>{t('ipinfo.loading')}</span>
+        </div>
+      );
+    }
+    if (!res.info?.found) return null;
+    const flag = countryCodeToFlag(res.info.country);
+    const label = res.info.org || res.info.netName || res.info.cidr || '';
+    const cc = res.info.country || '';
+    if (!cc && !label) return null;
+    return (
+      <div className="endpoint-ipinfo" title={formatIPInfoTooltip(res.info)}>
+        {flag && <span className="ipinfo-flag">{flag}</span>}
+        {cc && <span className="endpoint-ipinfo-cc">{cc}</span>}
+        {cc && label && <span className="endpoint-ipinfo-sep">·</span>}
+        {label && <span className="endpoint-ipinfo-org">{label}</span>}
+      </div>
+    );
+  };
+
   return (
     <div className="sessions-workspace">
       {/* Left: Virtualized Connection / Session List */}
@@ -430,6 +470,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                     {detail.clientIp}
                     {detail.clientPort ? `:${detail.clientPort}` : ''}
                   </div>
+                  {renderEndpointIPInfo(clientIPInfo)}
                 </div>
 
                 <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--text-2)' }}>
@@ -452,6 +493,7 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                     {detail.serverIp}
                     {detail.serverPort ? `:${detail.serverPort}` : ''}
                   </div>
+                  {renderEndpointIPInfo(serverIPInfo)}
                 </div>
               </div>
 

@@ -1,6 +1,7 @@
 import type {
   AnalyticsData,
   EngineStatus,
+  IPInfo,
   InterfaceInfo,
   K8sCaptureOptions,
   K8sContextsResult,
@@ -189,6 +190,11 @@ export const api = {
     if (params?.maxNodes) sp.set('maxNodes', String(params.maxNodes));
     const q = sp.toString();
     return request<TopologyData>(q ? `/api/topology?${q}` : '/api/topology');
+  },
+
+  getIPInfo: (ip: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ ip });
+    return request<IPInfo>(`/api/ipinfo?${sp.toString()}`, { signal });
   },
 
   exportUrl: (params: ExportParams) => {
@@ -474,4 +480,66 @@ export function relationBadgeInfo(
         tooltip: `선택한 패킷(${ref})과 1:1로 대응되는 패킷입니다`,
       };
   }
+}
+
+/**
+ * Fast client-side check for globally routable public IPv4/IPv6 addresses.
+ * Used to skip network calls completely for private/local/multicast endpoints.
+ */
+export function isPublicIP(raw?: string | null): boolean {
+  if (!raw) return false;
+  const ip = raw.trim();
+  if (!ip) return false;
+
+  // IPv4
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    const parts = ip.split('.').map(Number);
+    if (parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return false;
+    const [a, b, c] = parts;
+    if (a === 0 || a === 10 || a === 127) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT
+    if (a === 169 && b === 254) return false; // Link-local
+    if (a === 172 && b >= 16 && b <= 31) return false; // Private
+    if (a === 192 && b === 168) return false; // Private
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    if (a === 198 && b === 51 && c === 100) return false;
+    if (a === 203 && b === 0 && c === 113) return false;
+    if (a >= 224) return false; // Multicast & Reserved
+    return true;
+  }
+
+  // IPv6
+  if (ip.includes(':')) {
+    const low = ip.toLowerCase();
+    if (low === '::' || low === '::1') return false;
+    if (low.startsWith('fe80:') || low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb')) return false;
+    if (low.startsWith('fc') || low.startsWith('fd')) return false; // ULA
+    if (low.startsWith('ff')) return false; // Multicast
+    if (low.startsWith('2001:db8:') || low.startsWith('2001:0db8:')) return false;
+    if (low.startsWith('::ffff:')) {
+      return isPublicIP(low.slice(7));
+    }
+    return true;
+  }
+
+  return false;
+}
+
+/** Converts an ISO 3166-1 alpha-2 country code (e.g. "KR", "US") to its regional indicator flag emoji. */
+export function countryCodeToFlag(code?: string): string {
+  if (!code || !/^[a-zA-Z]{2}$/.test(code)) return '';
+  const up = code.toUpperCase();
+  return String.fromCodePoint(0x1f1e6 + up.charCodeAt(0) - 65, 0x1f1e6 + up.charCodeAt(1) - 65);
+}
+
+/** Builds a concise single-line tooltip summary for an IPInfo record. */
+export function formatIPInfoTooltip(info: IPInfo): string {
+  const lines: string[] = [];
+  if (info.org) lines.push(`Org: ${info.org}`);
+  if (info.country) lines.push(`Country: ${info.country}`);
+  if (info.netName) lines.push(`Network: ${info.netName}`);
+  if (info.cidr) lines.push(`CIDR: ${info.cidr}`);
+  if (info.rir) lines.push(`Registry: ${info.rir}`);
+  return lines.join('\n');
 }

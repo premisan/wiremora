@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/premisan/wiremora/internal/capture"
+	"github.com/premisan/wiremora/internal/ipinfo"
 	"github.com/premisan/wiremora/internal/k8s"
 	"github.com/premisan/wiremora/internal/search"
 	"github.com/premisan/wiremora/internal/store"
@@ -22,17 +23,19 @@ import (
 
 // Server exposes the Wiremora HTTP/SSE API and serves the embedded React web UI.
 type Server struct {
-	store *store.Store
-	uiFS  fs.FS
-	mux   *http.ServeMux
+	store    *store.Store
+	uiFS     fs.FS
+	mux      *http.ServeMux
+	ipLookup *ipinfo.Lookup
 }
 
 // New constructs a Server bound to the given Store and static UI filesystem.
 func New(st *store.Store, uiFS fs.FS) *Server {
 	s := &Server{
-		store: st,
-		uiFS:  uiFS,
-		mux:   http.NewServeMux(),
+		store:    st,
+		uiFS:     uiFS,
+		mux:      http.NewServeMux(),
+		ipLookup: ipinfo.New(),
 	}
 	s.routes()
 	return s
@@ -97,6 +100,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
 	s.mux.HandleFunc("GET /api/analytics", s.handleAnalytics)
 	s.mux.HandleFunc("GET /api/topology", s.handleTopology)
+	s.mux.HandleFunc("GET /api/ipinfo", s.handleIPInfo)
 	s.mux.HandleFunc("GET /api/events", s.handleSSE)
 
 	// Embedded SPA handler
@@ -590,6 +594,20 @@ func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) handleIPInfo(w http.ResponseWriter, r *http.Request) {
+	rawIP := strings.TrimSpace(r.URL.Query().Get("ip"))
+	if rawIP == "" {
+		writeErr(w, http.StatusBadRequest, "missing ip query parameter")
+		return
+	}
+	info, err := s.ipLookup.Query(r.Context(), rawIP)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {

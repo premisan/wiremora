@@ -448,3 +448,38 @@ func TestK8sEndpointsValidation(t *testing.T) {
 		t.Fatalf("expected 400 when pod is empty, got %d", rec.Code)
 	}
 }
+
+func TestIPInfoEndpoint(t *testing.T) {
+	st := store.New(1000)
+	defer st.Close()
+	h := server.New(st, webui.FS()).Handler()
+
+	// Missing ip query parameter -> 400
+	rec := doReq(h, http.MethodGet, "/api/ipinfo", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing ip, got %d", rec.Code)
+	}
+
+	// Invalid IP -> 400
+	rec = doReq(h, http.MethodGet, "/api/ipinfo?ip=not-an-ip", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid ip, got %d", rec.Code)
+	}
+
+	// Private IP -> 200 immediately with public=false
+	rec = doReq(h, http.MethodGet, "/api/ipinfo?ip=10.20.30.40", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for private ip, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var res struct {
+		IP     string `json:"ip"`
+		Public bool   `json:"public"`
+		Found  bool   `json:"found"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("invalid ipinfo JSON: %v", err)
+	}
+	if res.IP != "10.20.30.40" || res.Public || res.Found {
+		t.Fatalf("unexpected private ipinfo response: %+v", res)
+	}
+}

@@ -369,6 +369,21 @@ export interface TopologyData {
   protocols: string[];
 }
 
+export interface IPInfo {
+  ip: string;
+  public: boolean;
+  found: boolean;
+  country?: string;
+  org?: string;
+  netName?: string;
+  cidr?: string;
+  rir?: string;
+  handle?: string;
+  source?: string;
+  cached?: boolean;
+  error?: string;
+}
+
 export type ActiveTab = 'packets' | 'sessions' | 'topology' | 'search' | 'analytics';
 
 export type SearchMode = 'text' | 'regex' | 'hex';

@@ -1177,7 +1177,7 @@ mark.search-hl {
 
 .swimlane-header {
   display: grid;
-  grid-template-columns: 220px 1fr 220px;
+  grid-template-columns: minmax(220px, 260px) 1fr minmax(220px, 260px);
   align-items: center;
   margin-bottom: 14px;
   position: sticky;
@@ -1194,6 +1194,116 @@ mark.search-hl {
   border-radius: 8px;
   padding: 8px 12px;
   text-align: center;
+  min-width: 0;
+}
+
+.endpoint-ipinfo {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-2);
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.endpoint-ipinfo.loading {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.endpoint-ipinfo-cc {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 10.5px;
+  color: var(--text-1);
+  flex-shrink: 0;
+}
+
+.endpoint-ipinfo-sep {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.endpoint-ipinfo-org {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+
+.ipinfo-flag {
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.ipinfo-card {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ipinfo-card-loading {
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding: 8px 11px;
+}
+
+.ipinfo-primary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ipinfo-cc-badge {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.ipinfo-org-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ipinfo-meta-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.ipinfo-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.ipinfo-meta-key {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.ipinfo-meta-val {
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 .endpoint-role {

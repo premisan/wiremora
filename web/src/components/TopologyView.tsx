@@ -24,7 +24,16 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { PROTOCOL_FILTER_PRESETS, api, formatBytes, protocolColor, stateBadgeClass } from '../api';
+import {
+  PROTOCOL_FILTER_PRESETS,
+  api,
+  countryCodeToFlag,
+  formatBytes,
+  formatIPInfoTooltip,
+  protocolColor,
+  stateBadgeClass,
+} from '../api';
+import { useIPInfo } from '../hooks/useIPInfo';
 import { useI18n, type I18nKey } from '../i18n';
 import type { SessionInfo, TopologyData, TopologyEdge, TopologyNode } from '../types';
 
@@ -1374,6 +1383,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const hasFocus = Boolean(focusNodeId || focusEdgeId);
 
   const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) ?? null : null;
+  const selectedNodeIPInfo = useIPInfo(selectedNode?.scope === 'public' ? selectedNode.ip : null);
   const selectedEdge = selectedEdgeId ? visibleEdges.find((e) => e.id === selectedEdgeId) ?? null : null;
 
   const sessionById = useMemo(() => {
@@ -2386,6 +2396,59 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                       </span>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {/* Public IP WHOIS/RDAP Info (on-demand single lookup) */}
+              {selectedNode.scope === 'public' && (selectedNodeIPInfo.loading || selectedNodeIPInfo.info?.found) && (
+                <div className="topology-section">
+                  <div className="topology-section-label">
+                    <Globe size={11} />
+                    {t('ipinfo.title')}
+                  </div>
+                  {selectedNodeIPInfo.loading ? (
+                    <div className="ipinfo-card ipinfo-card-loading">{t('ipinfo.loading')}</div>
+                  ) : selectedNodeIPInfo.info?.found ? (
+                    <div className="ipinfo-card" title={formatIPInfoTooltip(selectedNodeIPInfo.info)}>
+                      <div className="ipinfo-primary">
+                        {selectedNodeIPInfo.info.country && (
+                          <span className="badge badge-cyan ipinfo-cc-badge">
+                            {countryCodeToFlag(selectedNodeIPInfo.info.country)}{' '}
+                            {selectedNodeIPInfo.info.country}
+                          </span>
+                        )}
+                        <span className="ipinfo-org-name">
+                          {selectedNodeIPInfo.info.org || selectedNodeIPInfo.info.netName || '—'}
+                        </span>
+                      </div>
+                      {((selectedNodeIPInfo.info.netName &&
+                        selectedNodeIPInfo.info.netName !== selectedNodeIPInfo.info.org) ||
+                        selectedNodeIPInfo.info.cidr ||
+                        selectedNodeIPInfo.info.rir) && (
+                        <div className="ipinfo-meta-grid">
+                          {selectedNodeIPInfo.info.netName &&
+                            selectedNodeIPInfo.info.netName !== selectedNodeIPInfo.info.org && (
+                              <div className="ipinfo-meta-row">
+                                <span className="ipinfo-meta-key">{t('ipinfo.network')}</span>
+                                <span className="ipinfo-meta-val mono">{selectedNodeIPInfo.info.netName}</span>
+                              </div>
+                            )}
+                          {selectedNodeIPInfo.info.cidr && (
+                            <div className="ipinfo-meta-row">
+                              <span className="ipinfo-meta-key">{t('ipinfo.cidr')}</span>
+                              <span className="ipinfo-meta-val mono">{selectedNodeIPInfo.info.cidr}</span>
+                            </div>
+                          )}
+                          {selectedNodeIPInfo.info.rir && (
+                            <div className="ipinfo-meta-row">
+                              <span className="ipinfo-meta-key">{t('ipinfo.rir')}</span>
+                              <span className="ipinfo-meta-val mono">{selectedNodeIPInfo.info.rir}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               )}
 
