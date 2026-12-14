@@ -1620,7 +1620,6 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
             aria-pressed={showHostnames}
             title={t('topology.labelsHostTitle')}
           >
-            <span className="topology-toggle-dot" aria-hidden="true" />
             <Tag size={12} />
             {t('topology.labelsHost')}
           </button>
@@ -1632,7 +1631,6 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
             aria-pressed={motionEnabled}
             title={t('topology.motionTitle')}
           >
-            <span className="topology-toggle-dot" aria-hidden="true" />
             <Sparkles size={12} />
             {t('topology.motion')}
           </button>
