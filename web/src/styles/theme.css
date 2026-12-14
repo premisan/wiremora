@@ -1616,6 +1616,48 @@ mark.search-hl {
   color: var(--accent);
 }
 
+.topology-toolbar .topology-toggle-btn {
+  background: var(--bg-1);
+  border-color: var(--border);
+  color: var(--text-2);
+  gap: 5px;
+}
+
+.topology-toolbar .topology-toggle-btn:hover:not(:disabled) {
+  background: var(--bg-2);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+.topology-toolbar .topology-toggle-btn.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.topology-toolbar .topology-toggle-btn.active:hover:not(:disabled) {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+  filter: brightness(1.08);
+}
+
+.topology-toggle-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: transparent;
+  border: 1.5px solid var(--text-3);
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.topology-toggle-btn.active .topology-toggle-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+
 .topology-toolbar .btn.btn-amber {
   background: rgba(251, 191, 36, 0.14);
   border-color: rgba(251, 191, 36, 0.5);

@@ -1614,21 +1614,27 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
           </div>
 
           <button
-            className={`btn btn-xs ${showHostnames ? 'active' : ''}`}
+            type="button"
+            className={`btn btn-xs topology-toggle-btn ${showHostnames ? 'active' : ''}`}
             onClick={() => setShowHostnames((v) => !v)}
-            title={showHostnames ? t('topology.labelsHost') : t('topology.labelsIp')}
+            aria-pressed={showHostnames}
+            title={t('topology.labelsHostTitle')}
           >
+            <span className="topology-toggle-dot" aria-hidden="true" />
             <Tag size={12} />
-            {showHostnames ? t('topology.labelsHost') : t('topology.labelsIp')}
+            {t('topology.labelsHost')}
           </button>
 
           <button
-            className={`btn btn-xs ${motionEnabled ? 'active' : ''}`}
+            type="button"
+            className={`btn btn-xs topology-toggle-btn ${motionEnabled ? 'active' : ''}`}
             onClick={() => setMotionEnabled((v) => !v)}
+            aria-pressed={motionEnabled}
             title={t('topology.motionTitle')}
           >
+            <span className="topology-toggle-dot" aria-hidden="true" />
             <Sparkles size={12} />
-            {motionEnabled ? t('topology.motionOn') : t('topology.motionOff')}
+            {t('topology.motion')}
           </button>
 
           {isLive && (
