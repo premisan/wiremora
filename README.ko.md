@@ -5,11 +5,7 @@
 웹 브라우저(`localhost:<port>`)에서 실시간 패킷 캡처와 `.pcap` / `.pcapng` 분석을 수행하는 단일 바이너리 CLI 도구입니다.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/packets-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/packets-light.png">
-    <img alt="Wiremora 패킷 분석 화면" src="docs/screenshots/packets-dark.png" width="100%">
-  </picture>
+  <img alt="Wiremora 패킷 분석 화면" src="docs/screenshots/packets-dark.png" width="100%">
 </p>
 
 ## 주요 기능

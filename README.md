@@ -5,11 +5,7 @@
 A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` analysis in your web browser (`localhost:<port>`).
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/packets-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/packets-light.png">
-    <img alt="Wiremora Packet Analyzer" src="docs/screenshots/packets-dark.png" width="100%">
-  </picture>
+  <img alt="Wiremora Packet Analyzer" src="docs/screenshots/packets-dark.png" width="100%">
 </p>
 
 ## Features
