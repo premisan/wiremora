@@ -206,6 +206,11 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
 
   const states = useMemo(() => Array.from(new Set(sessions.map((s) => s.state))), [sessions]);
 
+  // On-demand single-IP lookup only for public endpoints of the currently selected session.
+  // Keep hooks above any early return to satisfy Rules of Hooks when sessions transition from empty to populated.
+  const clientIPInfo = useIPInfo(detail?.clientIp);
+  const serverIPInfo = useIPInfo(detail?.serverIp);
+
   if (sessions.length === 0) {
     return (
       <div className="empty-state">
@@ -235,10 +240,6 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
 
   const totalEvents = detail?.totalEvents ?? events.length;
   const remainingEvents = Math.max(0, totalEvents - events.length);
-
-  // On-demand single-IP lookup only for public endpoints of the currently selected session.
-  const clientIPInfo = useIPInfo(detail?.clientIp);
-  const serverIPInfo = useIPInfo(detail?.serverIp);
 
   const renderEndpointIPInfo = (res: ReturnType<typeof useIPInfo>) => {
     if (!res.isPublic) return null;
