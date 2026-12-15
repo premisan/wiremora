@@ -49,7 +49,10 @@ export const HexPayloadView: React.FC<HexPayloadViewProps> = ({
           const hdrs = Object.entries(packet.http.headers || {})
             .map(([k, v]) => `${k}: ${v}`)
             .join('\n');
-          return `${packet.info}\n${hdrs}\n\n--- Formatted JSON Body ---\n${pretty}`;
+          const encNote = packet.http.bodyDecoded
+            ? ` (Decoded: ${packet.http.contentEncoding || packet.http.transferEncoding || 'auto'})`
+            : '';
+          return `${packet.info}\n${hdrs}\n\n--- Formatted JSON Body${encNote} ---\n${pretty}`;
         } catch {
           // fallback to raw payload text
         }
@@ -235,6 +238,22 @@ export const HexPayloadView: React.FC<HexPayloadViewProps> = ({
 
         {mode === 'payload' && (
           <div>
+            {packet.http?.bodyDecoded && (
+              <div style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="badge badge-blue">
+                  {t('stream.decodedBadge', {
+                    encoding: [packet.http.transferEncoding, packet.http.contentEncoding]
+                      .filter(Boolean)
+                      .join(' + ') || 'HTTP',
+                  })}
+                </span>
+                {packet.http.decodedBodyLen ? (
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>
+                    {packet.http.decodedBodyLen.toLocaleString()} B
+                  </span>
+                ) : null}
+              </div>
+            )}
             {formattedPayload ? (
               <pre className="payload-pre">{renderHighlightedText(formattedPayload, searchHighlightQuery)}</pre>
             ) : (

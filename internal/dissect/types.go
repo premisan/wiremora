@@ -40,17 +40,21 @@ type TCPMeta struct {
 
 // HTTPMeta holds parsed HTTP/1.x request or response summary.
 type HTTPMeta struct {
-	IsRequest   bool              `json:"isRequest"`
-	Method      string            `json:"method,omitempty"`
-	URI         string            `json:"uri,omitempty"`
-	Version     string            `json:"version,omitempty"`
-	StatusCode  int               `json:"statusCode,omitempty"`
-	StatusText  string            `json:"statusText,omitempty"`
-	Host        string            `json:"host,omitempty"`
-	ContentType string            `json:"contentType,omitempty"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	BodyOffset  int               `json:"bodyOffset,omitempty"`
-	BodyPreview string            `json:"bodyPreview,omitempty"`
+	IsRequest        bool              `json:"isRequest"`
+	Method           string            `json:"method,omitempty"`
+	URI              string            `json:"uri,omitempty"`
+	Version          string            `json:"version,omitempty"`
+	StatusCode       int               `json:"statusCode,omitempty"`
+	StatusText       string            `json:"statusText,omitempty"`
+	Host             string            `json:"host,omitempty"`
+	ContentType      string            `json:"contentType,omitempty"`
+	ContentEncoding  string            `json:"contentEncoding,omitempty"`
+	TransferEncoding string            `json:"transferEncoding,omitempty"`
+	Headers          map[string]string `json:"headers,omitempty"`
+	BodyOffset       int               `json:"bodyOffset,omitempty"`
+	BodyPreview      string            `json:"bodyPreview,omitempty"`
+	BodyDecoded      bool              `json:"bodyDecoded,omitempty"`
+	DecodedBodyLen   int               `json:"decodedBodyLen,omitempty"`
 }
 
 // DNSMeta holds parsed DNS message summary.

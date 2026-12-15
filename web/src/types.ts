@@ -98,9 +98,13 @@ export interface PacketDetail {
     statusText?: string;
     host?: string;
     contentType?: string;
+    contentEncoding?: string;
+    transferEncoding?: string;
     headers?: Record<string, string>;
     bodyOffset?: number;
     bodyPreview?: string;
+    bodyDecoded?: boolean;
+    decodedBodyLen?: number;
   };
   dns?: {
     txId: number;
@@ -165,14 +169,19 @@ export interface TimelineEvent {
 
 export interface StreamChunk {
   packetId: number;
+  packetIds?: number[];
   timestamp: string;
   relSec: number;
   direction: 'c2s' | 's2c' | string;
   protocol: string;
   summary: string;
   text: string;
+  rawText?: string;
   hex: string;
   size: number;
+  decoded?: boolean;
+  encoding?: string;
+  decodedSize?: number;
 }
 
 export interface SessionDetail extends SessionInfo {

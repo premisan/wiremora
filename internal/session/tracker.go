@@ -26,16 +26,21 @@ var sessionPalette = []string{
 
 // StreamChunk represents one directional application payload chunk in a session.
 type StreamChunk struct {
-	PacketID  int       `json:"packetId"`
-	Timestamp time.Time `json:"timestamp"`
-	RelSec    float64   `json:"relSec"`
-	Direction string    `json:"direction"` // "c2s" or "s2c"
-	Protocol  string    `json:"protocol"`
-	Summary   string    `json:"summary"`
-	Data      []byte    `json:"-"`
-	Text      string    `json:"text"`
-	Hex       string    `json:"hex"`
-	Size      int       `json:"size"`
+	PacketID    int       `json:"packetId"`
+	PacketIDs   []int     `json:"packetIds,omitempty"`
+	Timestamp   time.Time `json:"timestamp"`
+	RelSec      float64   `json:"relSec"`
+	Direction   string    `json:"direction"` // "c2s" or "s2c"
+	Protocol    string    `json:"protocol"`
+	Summary     string    `json:"summary"`
+	Data        []byte    `json:"-"`
+	Text        string    `json:"text"`
+	RawText     string    `json:"rawText,omitempty"`
+	Hex         string    `json:"hex"`
+	Size        int       `json:"size"`
+	Decoded     bool      `json:"decoded,omitempty"`
+	Encoding    string    `json:"encoding,omitempty"`
+	DecodedSize int       `json:"decodedSize,omitempty"`
 }
 
 // TimelineEvent is a single arrow/event on the Connection Sequence Diagram.
@@ -514,36 +519,48 @@ func BuildDetail(
 
 	var chunks []StreamChunk
 	totalChunks := 0
-	for _, pid := range s.PacketIDs {
-		if pid < 1 || pid > len(packets) {
-			continue
-		}
-		p := packets[pid-1]
-		if p.PayloadLen <= 0 || (p.TCP != nil && p.TCP.IsRetrans) {
-			continue
-		}
-		if totalChunks >= chunkOffset && len(chunks) < chunkLimit {
-			raw := p.Raw
-			if raw == nil && readRaw != nil {
-				raw = readRaw(p.ID)
+	if isHTTPSession(s, packets) {
+		allHTTPChunks := buildHTTPStreamChunks(s, packets, readRaw)
+		totalChunks = len(allHTTPChunks)
+		if chunkOffset < totalChunks {
+			end := chunkOffset + chunkLimit
+			if end > totalChunks {
+				end = totalChunks
 			}
-			if p.PayloadOffset >= 0 && p.PayloadOffset+p.PayloadLen <= len(raw) {
-				rawPayload := raw[p.PayloadOffset : p.PayloadOffset+p.PayloadLen]
-				text := printableUTF8OrASCII(rawPayload, 16384)
-				chunks = append(chunks, StreamChunk{
-					PacketID:  p.ID,
-					Timestamp: p.Timestamp,
-					RelSec:    p.RelTimeSec,
-					Direction: p.Direction,
-					Protocol:  p.Protocol,
-					Summary:   p.Info,
-					Text:      text,
-					Hex:       formatCompactHex(rawPayload, 2048),
-					Size:      len(rawPayload),
-				})
-			}
+			chunks = allHTTPChunks[chunkOffset:end]
 		}
-		totalChunks++
+	} else {
+		for _, pid := range s.PacketIDs {
+			if pid < 1 || pid > len(packets) {
+				continue
+			}
+			p := packets[pid-1]
+			if p.PayloadLen <= 0 || (p.TCP != nil && p.TCP.IsRetrans) {
+				continue
+			}
+			if totalChunks >= chunkOffset && len(chunks) < chunkLimit {
+				raw := p.Raw
+				if raw == nil && readRaw != nil {
+					raw = readRaw(p.ID)
+				}
+				if p.PayloadOffset >= 0 && p.PayloadOffset+p.PayloadLen <= len(raw) {
+					rawPayload := raw[p.PayloadOffset : p.PayloadOffset+p.PayloadLen]
+					text := printableUTF8OrASCII(rawPayload, 16384)
+					chunks = append(chunks, StreamChunk{
+						PacketID:  p.ID,
+						Timestamp: p.Timestamp,
+						RelSec:    p.RelTimeSec,
+						Direction: p.Direction,
+						Protocol:  p.Protocol,
+						Summary:   p.Info,
+						Text:      text,
+						Hex:       formatCompactHex(rawPayload, 2048),
+						Size:      len(rawPayload),
+					})
+				}
+			}
+			totalChunks++
+		}
 	}
 
 	return &SessionDetail{

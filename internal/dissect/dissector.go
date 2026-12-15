@@ -897,17 +897,35 @@ func tryDissectHTTP(p *Packet, payload []byte, baseOff int, buildTree bool) bool
 				meta.Host = val
 			} else if strings.EqualFold(key, "Content-Type") {
 				meta.ContentType = val
+			} else if strings.EqualFold(key, "Content-Encoding") {
+				meta.ContentEncoding = val
+			} else if strings.EqualFold(key, "Transfer-Encoding") {
+				meta.TransferEncoding = val
 			}
 		}
 		curOff += len(line) + 2
 	}
 
+	var decodedBody []byte
+	var decodedEnc string
 	if len(bodyBytes) > 0 {
 		meta.BodyOffset = bodyOff
 		if buildTree {
-			meta.BodyPreview = safeTextPreview(bodyBytes, 32768)
+			if dec, enc, ok := DecodeHTTPBody(bodyBytes, meta.ContentEncoding, meta.TransferEncoding, 256*1024); ok {
+				decodedBody = dec
+				decodedEnc = enc
+				meta.BodyDecoded = true
+				meta.DecodedBodyLen = len(dec)
+				meta.BodyPreview = safeTextPreview(dec, 65536)
+			} else {
+				meta.BodyPreview = safeTextPreview(bodyBytes, 32768)
+			}
+			bodyLabel := "Message Body"
+			if meta.BodyDecoded && decodedEnc != "" {
+				bodyLabel = fmt.Sprintf("Message Body (Decoded %s, %dB → %dB)", decodedEnc, len(bodyBytes), len(decodedBody))
+			}
 			fields = append(fields, Field{
-				Name:   "Message Body",
+				Name:   bodyLabel,
 				Value:  truncate(meta.BodyPreview, 240),
 				Offset: bodyOff,
 				Length: len(bodyBytes),
@@ -918,7 +936,16 @@ func tryDissectHTTP(p *Packet, payload []byte, baseOff int, buildTree bool) bool
 	p.Protocol = "HTTP"
 	p.HTTP = meta
 	if buildTree {
-		p.PayloadText = safeTextPreview(payload, 65536)
+		if meta.BodyDecoded && hdrEnd >= 0 {
+			bodyText := safeTextPreview(decodedBody, 65536)
+			if bodyText != "" {
+				p.PayloadText = string(hdrBytes) + "\r\n\r\n" + bodyText
+			} else {
+				p.PayloadText = safeTextPreview(payload, 65536)
+			}
+		} else {
+			p.PayloadText = safeTextPreview(payload, 65536)
+		}
 		p.Layers = append(p.Layers, Layer{
 			Name:    "Hypertext Transfer Protocol (HTTP)",
 			Summary: p.Info,

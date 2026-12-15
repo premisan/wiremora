@@ -21,7 +21,7 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [allChunks, setAllChunks] = useState<StreamChunk[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [viewMode, setViewMode] = useState<'text' | 'hex'>('text');
+  const [viewMode, setViewMode] = useState<'text' | 'raw' | 'hex'>('text');
   const [dirFilter, setDirFilter] = useState<'all' | 'c2s' | 's2c'>('all');
   const [findQuery, setFindQuery] = useState('');
   const [copied, setCopied] = useState(false);
@@ -85,12 +85,19 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
   const totalChunks = detail?.totalChunks ?? allChunks.length;
   const remainingChunks = Math.max(0, totalChunks - allChunks.length);
 
+  const hasDecodedChunks = allChunks.some((c) => c.decoded);
+
+  const getChunkBody = (c: StreamChunk) => {
+    if (viewMode === 'hex') return c.hex;
+    if (viewMode === 'raw') return c.rawText ?? c.text;
+    return c.text;
+  };
+
   const chunks = allChunks.filter((c) => {
     if (dirFilter !== 'all' && c.direction !== dirFilter) return false;
     if (findQuery.trim()) {
       const q = findQuery.toLowerCase();
-      const body = viewMode === 'hex' ? c.hex : c.text;
-      return body.toLowerCase().includes(q);
+      return getChunkBody(c).toLowerCase().includes(q);
     }
     return true;
   });
@@ -116,10 +123,14 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
 
   const copyAll = () => {
     const out = chunks
-      .map(
-        (c) =>
-          `=== [${c.direction === 'c2s' ? 'CLIENT → SERVER' : 'SERVER → CLIENT'} | Packet #${c.packetId} | ${c.size}B] ===\n${viewMode === 'hex' ? c.hex : c.text}`,
-      )
+      .map((c) => {
+        const encTag = viewMode === 'text' && c.decoded && c.encoding ? ` | decoded:${c.encoding}` : '';
+        const pktTag =
+          c.packetIds && c.packetIds.length > 1
+            ? `Packet #${c.packetId} (+${c.packetIds.length - 1})`
+            : `Packet #${c.packetId}`;
+        return `=== [${c.direction === 'c2s' ? 'CLIENT → SERVER' : 'SERVER → CLIENT'} | ${pktTag} | ${c.size}B${encTag}] ===\n${getChunkBody(c)}`;
+      })
       .join('\n\n');
     navigator.clipboard?.writeText(out);
     setCopied(true);
@@ -192,8 +203,13 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
 
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
             <button className={`btn btn-xs ${viewMode === 'text' ? 'btn-primary' : ''}`} onClick={() => setViewMode('text')}>
-              UTF-8 / Text
+              {hasDecodedChunks ? t('stream.decodedMode') : 'UTF-8 / Text'}
             </button>
+            {hasDecodedChunks && (
+              <button className={`btn btn-xs ${viewMode === 'raw' ? 'btn-primary' : ''}`} onClick={() => setViewMode('raw')}>
+                {t('stream.rawMode')}
+              </button>
+            )}
             <button className={`btn btn-xs ${viewMode === 'hex' ? 'btn-primary' : ''}`} onClick={() => setViewMode('hex')}>
               Hex
             </button>
@@ -234,11 +250,28 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
                           onClose();
                           onJumpToPacket(c.packetId);
                         }}
+                        title={
+                          c.packetIds && c.packetIds.length > 1
+                            ? t('stream.reassembledTitle', {
+                                packets: c.packetIds.map((id) => `#${id}`).join(', '),
+                              })
+                            : undefined
+                        }
                       >
                         Packet #{c.packetId}
+                        {c.packetIds && c.packetIds.length > 1 ? ` (+${c.packetIds.length - 1})` : ''}
                       </button>
+                      {c.decoded && c.encoding && viewMode === 'text' && (
+                        <span className="badge badge-blue">
+                          {t('stream.decodedBadge', { encoding: c.encoding })}
+                        </span>
+                      )}
                       <span className="mono" style={{ color: 'var(--text-3)' }}>
-                        {c.protocol} · {formatBytes(c.size)} · {c.relSec.toFixed(3)}s
+                        {c.protocol} ·{' '}
+                        {c.decoded && c.decodedSize && viewMode === 'text'
+                          ? `${formatBytes(c.size)} → ${formatBytes(c.decodedSize)}`
+                          : formatBytes(c.size)}{' '}
+                        · {c.relSec.toFixed(3)}s
                       </span>
                     </div>
                   </div>
@@ -252,7 +285,7 @@ export const FollowStreamModal: React.FC<FollowStreamModalProps> = ({
                       margin: 0,
                     }}
                   >
-                    {highlight(viewMode === 'hex' ? c.hex : c.text)}
+                    {highlight(getChunkBody(c))}
                   </pre>
                 </div>
               ))}

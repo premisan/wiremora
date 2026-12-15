@@ -302,6 +302,10 @@ const en = {
   'stream.empty': 'No payload data in this stream.',
   'stream.showingChunks': 'Loaded {loaded} / {total} chunks',
   'stream.loadMoreChunks': 'Load more chunks ({remaining} remaining)',
+  'stream.decodedMode': 'Decoded',
+  'stream.rawMode': 'Raw',
+  'stream.decodedBadge': 'Decoded: {encoding}',
+  'stream.reassembledTitle': 'Reassembled from packets: {packets}',
 
   // SearchView
   'search.placeholderText': 'Search packet messages / payloads (↑ for history)',
@@ -712,6 +716,10 @@ const ko: Record<I18nKey, string> = {
   'stream.empty': '표시할 스트림 페이로드가 없습니다.',
   'stream.showingChunks': '총 {total}개 청크 중 {loaded}개 로드됨',
   'stream.loadMoreChunks': '청크 더 불러오기 ({remaining}개 남음)',
+  'stream.decodedMode': '디코딩 (평문)',
+  'stream.rawMode': '원본 (Raw)',
+  'stream.decodedBadge': '디코딩됨: {encoding}',
+  'stream.reassembledTitle': '재조립된 패킷 목록: {packets}',
 
   // SearchView
   'search.placeholderText': '패킷 메시지/페이로드 검색 (히스토리 ↑)',
