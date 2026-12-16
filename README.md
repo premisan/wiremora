@@ -34,22 +34,9 @@ A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` an
 - **Live Capture**: One of `dumpcap`, `tshark`, or `tcpdump` (macOS includes `tcpdump` by default)
 - **Deep Protocol Dissection**: `tshark` (included with Wireshark CLI tools)
 
-### Installing on macOS (Homebrew)
-
-```bash
-# Xcode Command Line Tools (provides make and CGo compiler)
-xcode-select --install
-
-# Required build tools (Go, Node.js / npm)
-brew install go node
-
-# Optional (recommended): tshark & dumpcap for deep dissection and live capture
-brew install wireshark
-```
-
 ## Installation
 
-### 1. Quick Install (Recommended, macOS / Linux)
+### 1. Install via Script (Recommended, macOS / Linux)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | sh

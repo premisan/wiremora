@@ -34,22 +34,9 @@
 - **실시간 캡처**: `dumpcap`, `tshark`, `tcpdump` 중 하나 (macOS는 `tcpdump` 기본 내장)
 - **심층 프로토콜 디섹션**: `tshark` (Wireshark CLI 도구에 포함)
 
-### macOS 설치 방법 (Homebrew)
-
-```bash
-# Xcode Command Line Tools (make 및 CGo 컴파일러 포함)
-xcode-select --install
-
-# 빌드 필수 패키지 (Go, Node.js / npm)
-brew install go node
-
-# 실행 시 선택 (권장): 심층 디섹션 및 실시간 캡처용 tshark, dumpcap
-brew install wireshark
-```
-
 ## 설치
 
-### 1. 간편 설치 스크립트 (권장, macOS / Linux)
+### 1. 스크립트로 설치 (권장, macOS / Linux)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | sh
