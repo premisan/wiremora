@@ -25,7 +25,7 @@ A single-binary CLI tool for real-time packet capture and `.pcap` / `.pcapng` an
 
 ## Prerequisites
 
-### Build Requirements
+### Build Requirements (Only needed when building from source)
 - **Go** 1.26+
 - **Node.js** 18+ (with `npm`)
 - **make** & Xcode Command Line Tools (on macOS, required for `make` and CGo-based native file dialogs)
@@ -49,7 +49,23 @@ brew install wireshark
 
 ## Installation
 
-### 1. Build & Install from Source (Recommended)
+### 1. Pre-built Binary from GitHub Releases (Recommended)
+
+**Install the latest version automatically (macOS / Linux):**
+
+```bash
+TAG=$(curl -fsSL https://api.github.com/repos/premisan/wiremora/releases/latest | grep '"tag_name":' | cut -d'"' -f4)
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/premisan/wiremora/releases/download/${TAG}/wiremora_${TAG}_${OS}_${ARCH}.tar.gz" | tar -xz -C ~/.local/bin wiremora
+```
+
+- Installs to `~/.local/bin/wiremora` (ensure `~/.local/bin` is in your `$PATH`, or extract to `/opt/homebrew/bin` / `/usr/local/bin`).
+- **Manual download (macOS / Linux / Windows)**: Download the archive for your platform (`darwin_arm64`, `darwin_amd64`, `linux_amd64`, `linux_arm64`, `windows_amd64`) from [GitHub Releases](https://github.com/premisan/wiremora/releases/latest) and extract `wiremora`.
+- **macOS note**: If downloaded via a web browser and blocked by Gatekeeper, run `xattr -d com.apple.quarantine ./wiremora` (not needed when installed with `curl` above).
+
+### 2. Build & Install from Source
 
 ```bash
 make install
@@ -64,7 +80,7 @@ make install INSTALL_DIR=/opt/homebrew/bin
 sudo make install INSTALL_DIR=/usr/local/bin
 ```
 
-### 2. Remote Install without Cloning (`go install`)
+### 3. Remote Install without Cloning (`go install`)
 
 ```bash
 go install github.com/premisan/wiremora/cmd/wiremora@latest
