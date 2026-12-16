@@ -49,21 +49,23 @@ brew install wireshark
 
 ## Installation
 
-### 1. Pre-built Binary from GitHub Releases (Recommended)
-
-**Install the latest version automatically (macOS / Linux):**
+### 1. Quick Install (Recommended, macOS / Linux)
 
 ```bash
-TAG=$(curl -fsSL https://api.github.com/repos/premisan/wiremora/releases/latest | grep '"tag_name":' | cut -d'"' -f4)
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
-mkdir -p ~/.local/bin
-curl -fsSL "https://github.com/premisan/wiremora/releases/download/${TAG}/wiremora_${TAG}_${OS}_${ARCH}.tar.gz" | tar -xz -C ~/.local/bin wiremora
+curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | sh
 ```
 
-- Installs to `~/.local/bin/wiremora` (ensure `~/.local/bin` is in your `$PATH`, or extract to `/opt/homebrew/bin` / `/usr/local/bin`).
+- Automatically downloads and installs the latest release to `~/.local/bin/wiremora`.
+- Customize the install directory or version with environment variables:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | INSTALL_DIR=/opt/homebrew/bin sh
+# or install a specific version:
+curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | VERSION=v0.1.1 sh
+```
+
 - **Manual download (macOS / Linux / Windows)**: Download the archive for your platform (`darwin_arm64`, `darwin_amd64`, `linux_amd64`, `linux_arm64`, `windows_amd64`) from [GitHub Releases](https://github.com/premisan/wiremora/releases/latest) and extract `wiremora`.
-- **macOS note**: If downloaded via a web browser and blocked by Gatekeeper, run `xattr -d com.apple.quarantine ./wiremora` (not needed when installed with `curl` above).
+- **macOS note**: If downloaded via a web browser and blocked by Gatekeeper, run `xattr -d com.apple.quarantine ./wiremora` (not needed when installed with the script above).
 
 ### 2. Build & Install from Source
 

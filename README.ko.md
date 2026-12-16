@@ -49,21 +49,23 @@ brew install wireshark
 
 ## 설치
 
-### 1. GitHub Releases 바이너리 설치 (권장)
-
-**최신 버전(`latest`) 자동 설치 (macOS / Linux):**
+### 1. 간편 설치 스크립트 (권장, macOS / Linux)
 
 ```bash
-TAG=$(curl -fsSL https://api.github.com/repos/premisan/wiremora/releases/latest | grep '"tag_name":' | cut -d'"' -f4)
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
-mkdir -p ~/.local/bin
-curl -fsSL "https://github.com/premisan/wiremora/releases/download/${TAG}/wiremora_${TAG}_${OS}_${ARCH}.tar.gz" | tar -xz -C ~/.local/bin wiremora
+curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | sh
 ```
 
-- 기본 설치 경로는 `~/.local/bin/wiremora`입니다 (`~/.local/bin`이 `$PATH`에 포함되어 있어야 하며, 원하면 `/opt/homebrew/bin` 또는 `/usr/local/bin`으로 변경할 수 있습니다).
+- 최신 릴리즈를 자동 감지해 `~/.local/bin/wiremora`에 설치합니다.
+- 설치 경로나 버전을 직접 지정하려면 환경변수를 전달하세요:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | INSTALL_DIR=/opt/homebrew/bin sh
+# 또는 특정 버전 설치:
+curl -fsSL https://raw.githubusercontent.com/premisan/wiremora/main/install.sh | VERSION=v0.1.1 sh
+```
+
 - **수동 다운로드 (macOS / Linux / Windows)**: [GitHub Releases](https://github.com/premisan/wiremora/releases/latest)에서 OS·아키텍처별 아카이브(`darwin_arm64`, `darwin_amd64`, `linux_amd64`, `linux_arm64`, `windows_amd64`)를 내려받아 압축을 해제한 뒤 실행하세요.
-- **macOS 참고**: 웹 브라우저로 직접 내려받아 Gatekeeper 경고가 뜰 경우 `xattr -d com.apple.quarantine ./wiremora`로 해제하세요 (위 `curl` 명령어로 설치하면 별도 해제 없이 바로 실행됩니다).
+- **macOS 참고**: 웹 브라우저로 직접 내려받아 Gatekeeper 경고가 뜰 경우 `xattr -d com.apple.quarantine ./wiremora`로 해제하세요 (위 설치 스크립트로 설치하면 별도 해제 없이 바로 실행됩니다).
 
 ### 2. 소스에서 빌드 및 설치
 
