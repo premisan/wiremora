@@ -1,0 +1,195 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach binaries to (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-web:
+    name: Build Web UI
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tag source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend bundle
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload Web UI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: webui-dist
+          path: internal/webui/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  build-binaries:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: build-web
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+            cgo: '1'
+            cgo_arch: ''
+            ext: ''
+            archive: tar.gz
+          - os: macos-latest
+            goos: darwin
+            goarch: amd64
+            cgo: '1'
+            cgo_arch: '-arch x86_64'
+            ext: ''
+            archive: tar.gz
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            cgo: '0'
+            cgo_arch: ''
+            ext: ''
+            archive: tar.gz
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            cgo: '0'
+            cgo_arch: ''
+            ext: ''
+            archive: tar.gz
+          - os: ubuntu-latest
+            goos: windows
+            goarch: amd64
+            cgo: '0'
+            cgo_arch: ''
+            ext: '.exe'
+            archive: zip
+    steps:
+      - name: Checkout tag source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-web.outputs.tag }}
+
+      - name: Download Web UI bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: webui-dist
+          path: internal/webui/dist
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binary
+        shell: bash
+        env:
+          CGO_ENABLED: ${{ matrix.cgo }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_CFLAGS: ${{ matrix.cgo_arch }}
+          CGO_LDFLAGS: ${{ matrix.cgo_arch }}
+        run: |
+          mkdir -p staging
+          go build -trimpath -ldflags "-s -w" -o "staging/wiremora${{ matrix.ext }}" ./cmd/wiremora
+          if [ -f README.md ]; then cp README.md staging/; fi
+          if [ -f LICENSE ]; then cp LICENSE staging/; fi
+          ls -lh staging/
+
+      - name: Package archive
+        shell: bash
+        env:
+          TAG: ${{ needs.build-web.outputs.tag }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          mkdir -p out
+          NAME="wiremora_${TAG}_${GOOS}_${GOARCH}"
+          if [ "$ARCHIVE" = "zip" ]; then
+            (cd staging && zip -r "../out/${NAME}.zip" .)
+          else
+            tar -czf "out/${NAME}.tar.gz" -C staging .
+          fi
+          ls -lh out/
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    name: Publish Release Assets
+    needs: [build-web, build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        working-directory: release-assets
+        run: |
+          sha256sum wiremora_* > checksums.txt
+          cat checksums.txt
+
+      - name: Upload assets to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build-web.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" release-assets/* --repo "${{ github.repository }}" --title "$TAG" --generate-notes
+          fi
