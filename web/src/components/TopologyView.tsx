@@ -743,7 +743,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     scale: 1,
   });
 
-  const canvasWrapRef = useRef<HTMLDivElement>(null);
+  const [canvasWrapEl, setCanvasWrapEl] = useState<HTMLDivElement | null>(null);
   const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
   const userMovedViewportRef = useRef(false);
   const hasInitialFitRef = useRef(false);
@@ -778,21 +778,26 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   >(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Observe canvas container dimensions
+  // Observe canvas container dimensions (re-attaches whenever canvas mounts after empty-state)
   useEffect(() => {
-    const el = canvasWrapRef.current;
+    const el = canvasWrapEl;
     if (!el) return;
     const update = () => {
-      if (el.clientWidth > 0 && el.clientHeight > 0) {
-        setCanvasSize({ w: el.clientWidth, h: el.clientHeight });
+      const nextW = el.clientWidth;
+      const nextH = el.clientHeight;
+      if (nextW > 0 && nextH > 0) {
+        setCanvasSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
       }
     };
     update();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [canvasWrapEl]);
 
   // Reset layout memory when capture resets (file switch / clear)
   useEffect(() => {
@@ -1205,7 +1210,14 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
 
   const handleFitView = () => {
     userMovedViewportRef.current = false;
-    fitPositionsToViewport(targetPositionsRef.current, visibleNodes, canvasSize);
+    const size =
+      canvasWrapEl && canvasWrapEl.clientWidth > 0 && canvasWrapEl.clientHeight > 0
+        ? { w: canvasWrapEl.clientWidth, h: canvasWrapEl.clientHeight }
+        : canvasSize;
+    if (size.w !== canvasSize.w || size.h !== canvasSize.h) {
+      setCanvasSize(size);
+    }
+    fitPositionsToViewport(targetPositionsRef.current, visibleNodes, size);
   };
 
   const handleZoomBy = (factor: number) => {
@@ -1644,7 +1656,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
       <div className="topology-body">
         <div
           className={`topology-canvas-wrap ${isDragging ? 'dragging' : ''}`}
-          ref={canvasWrapRef}
+          ref={setCanvasWrapEl}
         >
           {visibleNodes.length === 0 ? (
             <div className="empty-state">
