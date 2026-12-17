@@ -27,9 +27,8 @@ case "$arch" in
 esac
 
 if [ -z "$VERSION" ]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-    | head -n 1)"
+  VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" \
+    | sed -n 's|.*/releases/tag/\([^/?#]*\).*|\1|p')"
   if [ -z "$VERSION" ]; then
     echo "Failed to resolve the latest release version from GitHub." >&2
     exit 1
